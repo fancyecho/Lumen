@@ -7,6 +7,7 @@ struct RootView: View {
     @Environment(\.openWindow) private var openWindow
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isDropTargeted = false
+    @State private var isWindowOpen = true
     @FocusState private var isSearchFocused: Bool
 
     var body: some View {
@@ -14,17 +15,19 @@ struct RootView: View {
         @Bindable var bindableModel = model
 
         ZStack {
-            AmbientBackdrop(focus: focusedWallpaper)
-            page
-                .id(pageID)
-                .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: 6)))
-                // The room runs up behind the toolbar; the system edge effect would draw a solid band
-                // across it (at rest too, on macOS 27).
-                .scrollEdgeEffectHidden(true, for: .top)
+            AmbientBackdrop(focus: isWindowOpen ? focusedWallpaper : nil)
+            if isWindowOpen {
+                page
+                    .id(pageID)
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: 6)))
+                    // The room runs up behind the toolbar; the system edge effect would draw a solid band
+                    // across it (at rest too, on macOS 27).
+                    .scrollEdgeEffectHidden(true, for: .top)
+            }
         }
         .animation(reduceMotion ? nil : Theme.Motion.smooth, value: pageID)
         .safeAreaBar(edge: .bottom) {
-            if showsNowPlaying {
+            if isWindowOpen, showsNowPlaying {
                 NowPlayingBar()
                     .padding(.bottom, Theme.Space.sm)
                     .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .bottom)))
@@ -223,6 +226,7 @@ struct RootView: View {
     }
 
     private func windowAppeared() {
+        isWindowOpen = true
         NSApp.setActivationPolicy(.regular)
         SearchFieldFocus.install()
         #if DEBUG
@@ -329,6 +333,9 @@ struct RootView: View {
     #endif
 
     private func windowDisappeared() {
+        // Single-instance `Window` stays alive in SwiftUI after closing; unmount pages so live
+        // preview renderers, decoders and animations are torn down instead of running in the background.
+        isWindowOpen = false
         if model.settings.dockIconMode == .whileWindowOpen {
             NSApp.setActivationPolicy(.accessory)
         }

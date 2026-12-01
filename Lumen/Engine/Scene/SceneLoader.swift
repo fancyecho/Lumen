@@ -299,7 +299,7 @@ enum SceneLoader {
                                                padding: padding, background: background, overflow: overflow,
                                                maxWidth: maxWidth, maxRows: maxRows, ellipsis: ellipsis)
             let rendered = SceneTextTexture(device: textures.device, text: text, size: size, scale: textScale, style: style)
-            let sceneTexture = SceneTexture(texture: rendered.texture() ?? textures.clear.texture,
+            let sceneTexture = SceneTexture(placeholder: textures.clear.texture, size: rendered.pixelSize,
                                             sampler: textures.samplers.state(nearest: false, clamp: true), dynamic: rendered)
             var steps: [EffectStep] = []
             var targetScales: [String: Float] = [:]

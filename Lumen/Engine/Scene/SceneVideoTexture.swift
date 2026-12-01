@@ -13,6 +13,10 @@ final class SceneVideoTexture: @unchecked Sendable {
     private let textureCache: CVMetalTextureCache?
     private var current: MTLTexture?
     private var currentBuffer: CVMetalTexture?
+    private var scenePlaying = true
+    private var isDecoding = true
+    private var sampledThisFrame = false
+    private var idleFrames = 0
     private let lock = NSLock()
 
     init?(movie: Data, size: SIMD2<Int>, device: MTLDevice) {
@@ -45,16 +49,62 @@ final class SceneVideoTexture: @unchecked Sendable {
     deinit {
         player.pause()
         if let loopObserver { NotificationCenter.default.removeObserver(loopObserver) }
+        current = nil
+        currentBuffer = nil
+        if let textureCache { CVMetalTextureCacheFlush(textureCache, 0) }
     }
 
     func setPlaying(_ playing: Bool) {
-        playing ? player.play() : player.pause()
+        lock.lock()
+        defer { lock.unlock() }
+        scenePlaying = playing
+        if playing {
+            // Keep video textures whose layers are hidden paused until a frame actually samples them.
+            if idleFrames < 2, !isDecoding {
+                player.play()
+                isDecoding = true
+            }
+        } else {
+            if isDecoding {
+                player.pause()
+                isDecoding = false
+            }
+            if let textureCache { CVMetalTextureCacheFlush(textureCache, 0) }
+        }
+    }
+
+    /// Pauses decoding and drops cached surfaces once a video texture goes unsampled (hidden layer).
+    func endFrame() {
+        lock.lock()
+        defer { lock.unlock() }
+        if sampledThisFrame {
+            sampledThisFrame = false
+            idleFrames = 0
+            return
+        }
+        guard idleFrames < 2 else { return }
+        idleFrames += 1
+        if idleFrames == 2 {
+            if isDecoding {
+                player.pause()
+                isDecoding = false
+            }
+            current = nil
+            currentBuffer = nil
+            if let textureCache { CVMetalTextureCacheFlush(textureCache, 0) }
+        }
     }
 
     /// The newest decoded frame, or the previous one if nothing new arrived.
     func texture() -> MTLTexture? {
         lock.lock()
         defer { lock.unlock() }
+        sampledThisFrame = true
+        idleFrames = 0
+        if scenePlaying, !isDecoding {
+            player.play()
+            isDecoding = true
+        }
         let time = output.itemTime(forHostTime: CACurrentMediaTime())
         if output.hasNewPixelBuffer(forItemTime: time),
            let pixelBuffer = output.copyPixelBuffer(forItemTime: time, itemTimeForDisplay: nil),
@@ -66,6 +116,8 @@ final class SceneVideoTexture: @unchecked Sendable {
                 currentBuffer = wrapped
                 current = texture
             }
+            // Evict previously wrapped frames whose GPU work has completed so 4K IOSurfaces don't accumulate.
+            CVMetalTextureCacheFlush(textureCache, 0)
         }
         return current
     }

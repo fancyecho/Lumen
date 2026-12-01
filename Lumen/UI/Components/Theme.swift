@@ -519,6 +519,9 @@ struct StatusDot: View {
     var pulsing = false
     @State private var pulse = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.appearsActive) private var appearsActive
+
+    private var shouldPulse: Bool { pulsing && !reduceMotion && appearsActive }
 
     var body: some View {
         Circle()
@@ -528,13 +531,25 @@ struct StatusDot: View {
                 Circle()
                     .fill(color.opacity(0.45))
                     .scaleEffect(pulse ? 2.1 : 1)
-                    .opacity(pulse ? 0 : (pulsing && !reduceMotion ? 0.75 : 0))
+                    .opacity(pulse ? 0 : (shouldPulse ? 0.75 : 0))
             )
-            .onAppear {
-                guard pulsing, !reduceMotion else { return }
-                withAnimation(.easeOut(duration: 1.6).repeatForever(autoreverses: false)) { pulse = true }
-            }
-            .onDisappear { pulse = false }
+            .onAppear { syncPulse() }
+            .onDisappear { stopPulse() }
+            .onChange(of: shouldPulse) { _, _ in syncPulse() }
+    }
+
+    private func syncPulse() {
+        if shouldPulse {
+            withAnimation(.easeOut(duration: 1.6).repeatForever(autoreverses: false)) { pulse = true }
+        } else {
+            stopPulse()
+        }
+    }
+
+    private func stopPulse() {
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) { pulse = false }
     }
 }
 

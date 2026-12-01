@@ -3,6 +3,7 @@ import AVFoundation
 import CoreVideo
 import Foundation
 import Metal
+import VideoToolbox
 
 /// Writes BGRA Metal frames into an HEVC movie for the Lock Screen.
 final class LoopVideoWriter {
@@ -12,18 +13,42 @@ final class LoopVideoWriter {
     private let input: AVAssetWriterInput
     private let adaptor: AVAssetWriterInputPixelBufferAdaptor
 
+    /// HEVC settings compatible with macOS `WallpaperAerialsExtension`'s sample reader.
+    ///
+    /// Without temporal sub-layers (`tscl`/`tsas`) and monotonic PTS (no B-frame reordering),
+    /// `WallpaperAerialsExtension` fails during unlock ramp-down (`.beginRampingDown`) with
+    /// `VideoSampleReadingErrors Code=4`, flushes its video layers to black, and fails to
+    /// resume after closing and reopening the lid.
+    static func outputSettings(width: Int, height: Int, frameRate: Int, bitRate: Int) -> [String: Any] {
+        let fps = max(2, frameRate)
+        return [
+            AVVideoCodecKey: AVVideoCodecType.hevc,
+            AVVideoWidthKey: width,
+            AVVideoHeightKey: height,
+            AVVideoColorPropertiesKey: [
+                AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_709_2,
+                AVVideoTransferFunctionKey: AVVideoTransferFunction_ITU_R_709_2,
+                AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2,
+            ],
+            AVVideoCompressionPropertiesKey: [
+                AVVideoAverageBitRateKey: bitRate,
+                AVVideoExpectedSourceFrameRateKey: fps,
+                AVVideoMaxKeyFrameIntervalKey: fps,
+                AVVideoAllowFrameReorderingKey: false,
+                kVTCompressionPropertyKey_BaseLayerFrameRate as String: max(1, fps / 2),
+            ] as [String: Any],
+        ]
+    }
+
     init(url: URL, width: Int, height: Int, frameRate: Int) throws {
         self.width = width
         self.height = height
         try? FileManager.default.removeItem(at: url)
         writer = try AVAssetWriter(outputURL: url, fileType: .mov)
         let bitRate = max(6_000_000, Int(Double(width * height * frameRate) * 0.09))
-        input = AVAssetWriterInput(mediaType: .video, outputSettings: [
-            AVVideoCodecKey: AVVideoCodecType.hevc,
-            AVVideoWidthKey: width,
-            AVVideoHeightKey: height,
-            AVVideoCompressionPropertiesKey: [AVVideoAverageBitRateKey: bitRate],
-        ])
+        input = AVAssetWriterInput(mediaType: .video, outputSettings: Self.outputSettings(
+            width: width, height: height, frameRate: frameRate, bitRate: bitRate
+        ))
         input.expectsMediaDataInRealTime = false
         adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: [
             kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,

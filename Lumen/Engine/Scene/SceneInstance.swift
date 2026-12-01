@@ -334,33 +334,72 @@ final class SceneInstance: @unchecked Sendable {
             if layer.needsChain {
                 let pixels = SIMD2<Int>(max(1, Int((layer.chainSize.x * scale).rounded())), max(1, Int((layer.chainSize.y * scale).rounded())))
                 layer.bufferSize = SIMD2(min(pixels.x, 8192), min(pixels.y, 8192))
-                layer.buffers = [try Self.makeTarget(device, layer.bufferSize), try Self.makeTarget(device, layer.bufferSize)]
-                if layer.children.contains(where: \.usesModelDepth) {
-                    let target = layer.buffers[0]
-                    modelDepthTargets[ObjectIdentifier(target)] = try Self.makeModelDepthTarget(device, matching: target)
-                }
-                for (name, divisor) in layer.targetScales {
-                    let size = SIMD2(max(1, Int(Float(layer.bufferSize.x) / divisor)), max(1, Int(Float(layer.bufferSize.y) / divisor)))
-                    layer.targets[name] = try Self.makeTarget(device, size)
+                if isInitiallyRenderable(layer) {
+                    try allocateChainBuffers(for: layer)
                 }
             }
-            if layer.puppetClipping != nil {
+            if layer.puppetClipping != nil, isInitiallyRenderable(layer) {
                 let maskSize = layer.needsChain ? layer.bufferSize : renderSize
                 layer.clippingMaskTarget = try Self.makeTarget(device, maskSize)
             }
         }
         clearTargets(on: queue)
-        adoptCreatedLayers()
+        adoptCreatedLayers(into: nil, queue: queue)
+    }
+
+    /// Whether `layer` is visible at initial load; hidden variants defer offscreen targets until drawn.
+    private func isInitiallyRenderable(_ layer: ImageLayer) -> Bool {
+        if layer.isCompositeSource { return initialParentVisible(of: layer.object.id) }
+        return layer.object.visible && initialParentVisible(of: layer.object.id)
+    }
+
+    private func initialParentVisible(of id: Int) -> Bool {
+        var visited: Set<Int> = [id]
+        var currentID = id
+        while let object = objects[currentID], let parentID = object.parent, visited.insert(parentID).inserted,
+              let parent = objects[parentID], parent.raw["disablepropagation"] as? Bool != true {
+            if !parent.visible { return false }
+            currentID = parentID
+        }
+        return true
+    }
+
+    @discardableResult
+    private func allocateChainBuffers(for layer: ImageLayer) throws -> [MTLTexture] {
+        var created = [try Self.makeTarget(device, layer.bufferSize), try Self.makeTarget(device, layer.bufferSize)]
+        layer.buffers = created
+        if layer.children.contains(where: \.usesModelDepth) {
+            let target = layer.buffers[0]
+            modelDepthTargets[ObjectIdentifier(target)] = try Self.makeModelDepthTarget(device, matching: target)
+        }
+        for (name, divisor) in layer.targetScales {
+            let size = SIMD2(max(1, Int(Float(layer.bufferSize.x) / divisor)), max(1, Int(Float(layer.bufferSize.y) / divisor)))
+            let target = try Self.makeTarget(device, size)
+            layer.targets[name] = target
+            created.append(target)
+        }
+        return created
+    }
+
+    private func ensureChainBuffers(for layer: ImageLayer, into buffer: MTLCommandBuffer) -> Bool {
+        if layer.buffers.count == 2 { return true }
+        guard let created = try? allocateChainBuffers(for: layer) else { return false }
+        clear(targets: created, into: buffer)
+        return true
     }
 
     /// Adds the layers scripts created (`thisScene.createLayer`), each drawn right after the layer
     /// it copies; audio visualisers make their bars this way.
-    private func adoptCreatedLayers() {
+    private func adoptCreatedLayers(into buffer: MTLCommandBuffer?, queue: MTLCommandQueue? = nil) {
         guard let scripts else { return }
+        var createdTargets: [MTLTexture] = []
         for created in scripts.takeCreatedLayers() {
             // A script that creates layers every frame would otherwise grow without bound.
             guard createdCount < 1024, objects[created.id] == nil, let templateObject = objects[created.template],
                   let template = layers.first(where: { $0.object.id == created.template }) else { continue }
+            if template.needsChain, template.buffers.isEmpty, let targets = try? allocateChainBuffers(for: template) {
+                createdTargets += targets
+            }
             let object = templateObject.copy(id: created.id, alignment: created.alignment, keepsEffects: created.keepsEffects)
             guard let copy = template.copy(as: object, keepsEffects: created.keepsEffects) else { continue }
             let after = lastCopy[created.template] ?? created.template
@@ -371,6 +410,14 @@ final class SceneInstance: @unchecked Sendable {
             drawables.append(.image(copy))
             lastCopy[created.template] = created.id
             createdCount += 1
+        }
+        guard !createdTargets.isEmpty else { return }
+        if let buffer {
+            clear(targets: createdTargets, into: buffer)
+        } else if let queue = queue ?? SceneQueues.queue(for: device), let cb = queue.makeCommandBuffer() {
+            clear(targets: createdTargets, into: cb)
+            cb.commit()
+            cb.waitUntilCompleted()
         }
     }
 
@@ -407,6 +454,13 @@ final class SceneInstance: @unchecked Sendable {
             if let mask = layer.clippingMaskTarget { targets.append(mask) }
         }
         guard let queue = queue ?? SceneQueues.queue(for: device), let buffer = queue.makeCommandBuffer() else { return }
+        clear(targets: targets, into: buffer)
+        buffer.commit()
+        // Wait so a feedback effect on the first frame can never race an in-flight clear.
+        buffer.waitUntilCompleted()
+    }
+
+    private func clear(targets: [MTLTexture], into buffer: MTLCommandBuffer) {
         for texture in targets {
             let pass = MTLRenderPassDescriptor()
             pass.colorAttachments[0].texture = texture
@@ -415,9 +469,6 @@ final class SceneInstance: @unchecked Sendable {
             pass.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
             buffer.makeRenderCommandEncoder(descriptor: pass)?.endEncoding()
         }
-        buffer.commit()
-        // Wait so a feedback effect on the first frame can never race an in-flight clear.
-        buffer.waitUntilCompleted()
     }
 
     static func makeTarget(_ device: MTLDevice, _ size: SIMD2<Int>, format: MTLPixelFormat = .rgba8Unorm) throws -> MTLTexture {
@@ -586,7 +637,7 @@ final class SceneInstance: @unchecked Sendable {
             scriptChanges = scripts.update(time: Double(frame.time), delta: Double(frame.delta), daytime: Double(frame.daytime),
                                            cursor: frame.pointerCanvas, cursorDown: frame.cursorInput.isDown,
                                            cursorScreen: frame.cursorInput.screen, cursorEvents: events, audio: frame.audio)
-            adoptCreatedLayers()
+            adoptCreatedLayers(into: buffer)
             applyScriptedEffects(scripts.takeEffectValues())
             if !frameStates.isEmpty {
                 // Hit testing used the last script state. Draw with changes from this frame's callbacks.
@@ -618,6 +669,7 @@ final class SceneInstance: @unchecked Sendable {
         }
         session.end(clearIfUnused: buffer)
         if bloomTargets.count == 2 { encodeBloom(into: buffer) }
+        for texture in textures.videoTextures { texture.endFrame() }
     }
 
     /// Scene-wide `general.bloom` post-process: quarter-res bright-pass extract, separable
@@ -723,12 +775,12 @@ final class SceneInstance: @unchecked Sendable {
             }
             return
         }
-        if let text = layer.text, let newText = scriptChanges[layer.object.id]?.text { text.update(newText) }
         guard let objectState = state(of: layer.object.id) else { return }
         let drawsToTarget = objectState.visible && objectState.alpha > 0.001
             && (!layer.isPassthrough || !layer.steps.isEmpty || !layer.children.isEmpty)
         let capturesForOthers = layer.isCompositeSource && parentVisible(of: layer.object.id)
         guard drawsToTarget || capturesForOthers else { return }
+        if let text = layer.text, let newText = scriptChanges[layer.object.id]?.text { text.update(newText) }
         let parentTransform = parentWorld(of: layer.object)
         // Parallax moves each layer by its depth (background layers usually less than 1).
         let offset = document.parallaxEnabled ? frame.cameraOffset * layer.object.parallaxDepth : .zero
@@ -810,7 +862,20 @@ final class SceneInstance: @unchecked Sendable {
             return
         }
         let model = puppet.model
-        guard let clipping = layer.puppetClipping, let maskTarget = layer.clippingMaskTarget else {
+        let maskTarget: MTLTexture?
+        if layer.puppetClipping != nil {
+            if let existing = layer.clippingMaskTarget {
+                maskTarget = existing
+            } else {
+                let maskSize = layer.needsChain ? layer.bufferSize : renderSize
+                let created = try? Self.makeTarget(device, maskSize)
+                layer.clippingMaskTarget = created
+                maskTarget = created
+            }
+        } else {
+            maskTarget = nil
+        }
+        guard let clipping = layer.puppetClipping, let maskTarget else {
             guard let encoder = openEncoder() else { return }
             let range = MeshRange(vertexBuffer: model.vertexBuffer, indexBuffer: model.indexBuffer,
                                   indexStart: 0, indexCount: model.indexCount)
@@ -881,11 +946,11 @@ final class SceneInstance: @unchecked Sendable {
                              targetSize: SIMD2<Float>, frame: Frame, compositeToTarget: Bool) {
         let isSceneTarget = (session.target === sceneTexture)
         let model = layer.model(for: objectState, parent: parent)
-        guard layer.buffers.count == 2 else { return }
         let (etp, etpInv) = Self.effectTextureProjection(for: layer, model: model, screenViewProjection: screenViewProjection)
         let base = layer.base
         // The chain renders into its own buffers, so the caller's encoder has to close first.
         session.end()
+        guard ensureChainBuffers(for: layer, into: buffer) else { return }
         let copyBg = layer.isPassthrough && layer.copyBackground
         if base.usesFrameBuffer || (layer.puppetClipping?.clippedBase.usesFrameBuffer == true) || copyBg {
             copyFrame(buffer)

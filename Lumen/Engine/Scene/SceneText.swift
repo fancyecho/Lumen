@@ -6,6 +6,11 @@ import Metal
 protocol DynamicTexture: AnyObject {
     func texture() -> MTLTexture?
     func setPlaying(_ playing: Bool)
+    func endFrame()
+}
+
+extension DynamicTexture {
+    func endFrame() {}
 }
 
 extension SceneVideoTexture: DynamicTexture {}
@@ -35,6 +40,7 @@ final class SceneTextTexture: DynamicTexture, @unchecked Sendable {
     /// Canvas units to texture pixels (clamped consistently with `pixelSize`).
     private let scale: Float
     private var current: MTLTexture?
+    private var needsRender = true
     private(set) var text: String
     private let lock = NSLock()
 
@@ -46,10 +52,19 @@ final class SceneTextTexture: DynamicTexture, @unchecked Sendable {
         self.scale = clampedScale
         pixelSize = SIMD2(max(1, min(4096, Int((size.x * clampedScale).rounded()))),
                           max(1, min(4096, Int((size.y * clampedScale).rounded()))))
-        render()
     }
 
     func texture() -> MTLTexture? {
+        lock.lock()
+        let snapshot: String?
+        if needsRender || current == nil {
+            needsRender = false
+            snapshot = text
+        } else {
+            snapshot = nil
+        }
+        lock.unlock()
+        if let snapshot { render(snapshot) }
         lock.lock()
         defer { lock.unlock() }
         return current
@@ -58,12 +73,14 @@ final class SceneTextTexture: DynamicTexture, @unchecked Sendable {
     func setPlaying(_ playing: Bool) {}
 
     func update(_ newText: String) {
+        lock.lock()
+        defer { lock.unlock() }
         guard newText != text else { return }
         text = newText
-        render()
+        needsRender = true
     }
 
-    private func render() {
+    private func render(_ text: String) {
         let width = pixelSize.x, height = pixelSize.y
         let bytesPerRow = width * 4
         var pixels = [UInt8](repeating: 0, count: bytesPerRow * height)

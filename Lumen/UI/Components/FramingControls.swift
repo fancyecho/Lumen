@@ -300,7 +300,8 @@ struct FramedWallpaperPreview: NSViewRepresentable {
                 shader = renderer
                 content = renderer.view
             case .scene:
-                guard let renderer = AppModel.shared.engine.makePreviewRenderer(for: wallpaper, framing: framing) else { return }
+                // Display mock is at most ~300 pt wide, so 400k px is well past 2× without full-preview targets.
+                guard let renderer = AppModel.shared.engine.makePreviewRenderer(for: wallpaper, framing: framing, pixelBudget: 400_000) else { return }
                 renderer.setActive(true)
                 scene = renderer
                 content = renderer.view

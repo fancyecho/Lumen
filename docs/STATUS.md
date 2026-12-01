@@ -1,7 +1,7 @@
 # Lumen · 进度与任务板
 
 > 所有助手共同维护。开工前读，收工时更新（规则见 [`AGENTS.md`](../AGENTS.md)）。
-> 最后更新：2026-11-26 · claude（T41 场景资源自给，0.2.3 发布）
+> 最后更新：2026-12-01 · gemini（T42 场景卡顿、视频纹理缓存、隐藏预览能耗与锁屏合盖黑屏修复，0.2.4 发布）
 
 ## 1. 阶段进度
 
@@ -86,6 +86,7 @@
 | T34 | 脚本动态图层 `thisScene.createLayer`：现在返回一个不可见的占位层，音频可视化等脚本只能画出一根条。92 个语料场景里 11 个用到（多为复制现有 bar 图层） | 场景 | 高 | 完成 | claude | 随 T37 完成（分支 `claude/T37-render-fidelity`）：`createLayer` 按模型路径（含创意工坊 `workshop/<id>/` 前缀差异）或 `getInitialLayerConfig` 复制已有图层，共享编译好的材质、贴图和特效缓冲，每根条只多一次绘制；6 个音频可视化场景的 64 根条已出现。文字阴影（`createLayer({text})`）仍不画 |
 | T35 | 脚本里的视频贴图和贴图动画：`getVideoTexture()`（播放、停止、`addEndedCallback`）和 `getTextureAnimation()` 现在都是占位，例如 3842760548 的多段视频切换不会发生。共 5 个语料场景 | 场景 | 中 | 待认领 | — | 需要 `SceneVideoTexture` 支持不循环播放和结束回调 |
 | T41 | 场景资源自给：用户删除 WallpaperMachine 后，Lumen 借用的 WE 共享 assets 随之消失，36 个场景壁纸全部退回预览图。改为 Lumen 自己保存 `Application Support/Lumen/SceneAssets`，用已有的 Steam 登录下载（SteamCMD 或原生均可），也可以从文件夹导入 | 场景/Steam | 高 | 完成 | claude | 0.2.3 发布。用户的 SteamCMD 缓存登录实测下载成功：depot 431961 约 5 秒，保留 85 MB 的 assets，其余删除；17/17 场景、206/206 着色器通过 |
+| T42 | 场景播放卡顿与后台能耗/显存暴涨 + 锁屏合盖开盖黑屏：视频纹理缓存 flush 与隐藏视频暂停、隐藏文本/特效懒分配、隐藏窗口预览与动画停机；锁屏视频补 HEVC 时域分层（`tscl`/`tsas`）并禁用 B 帧重排修复解锁减速 `VideoSampleReadingErrors Code=4` | 场景/锁屏/UI | 高 | 完成 | gemini | 0.2.4 发布（分支 `gemini/T42-scene-playback-perf`，已合并 `main`）：见交接日志 |
 | T40 | 场景内存：大精灵图场景（如 1618282820「Kyoto Petals」，5 张 8192² RGBA 共 1.34 GB）让 Lumen 占到 7 GB | 场景 | 高 | 完成 | claude | 0.2.2 发布（分支 `claude/T40-scene-memory`，已合并 `main`）：纹理按需解码进暂存缓冲、上传后清空暂存缓冲；最近邻纹理不再生成用不到的 mipmap；同一场景的桌面、窗口预览、锁屏录制共享已上传的纹理（弱引用）。单份加载 3.07 GB → 1.38 GB，两份同时加载 1.39 GB |
 | T36 | 界面打磨第五、六轮：Steam 密码框不再清空；工具栏搜索框点别处退出输入；创意工坊隐藏底部播放条、侧栏对齐、隐藏滚动条；分段控件外壳贴合；播放列表重新设计；首页等大画面用高清封面；从菜单栏重新打开窗口时尺寸突变；工具栏改为左侧导航、右侧操作 | UI | 高 | 完成 | claude | 已合并 `main` 并推送，随 0.2.1 发布 |
 | T37 | 一眼可见的通用渲染问题：逐个对比 92 个语料场景的渲染和作者预览，修影响多个场景的共性缺陷 | 场景 | 高 | 完成 | claude | 已合并 `main`（分支 `claude/T37-render-fidelity`）：折射粒子（雨滴、水珠）先拷贝帧缓冲，不再画成黑方块，连续的折射粒子层共用一次拷贝；相对关键帧（`relative: true`，片头滑入）按属性原值叠加；形状图层（`shape: quad`，光束 light shafts 的 `DIRECTDRAW`）按画布大小的四边形叠加绘制；特效 `visible` 和着色器常量上的脚本（昼夜渐变、音频条颜色、特效速度，18/92 个场景）开始运行；`createLayer`（见 T34）。用户确认「基本能用」，剩余问题见交接日志「没做」，以后再改 |
@@ -104,6 +105,30 @@
 - 用户的 macOS 是英文系统；要看中文，在 app 内切换语言，或用 `-AppleLanguages "(zh-Hans)"` 启动。
 
 ## 5. 交接日志（新的写在最上面）
+
+### 2026-12-01 · gemini · T42 场景卡顿、视频纹理缓存与锁屏合盖黑屏修复（分支 `gemini/T42-scene-playback-perf`，已合并 `main`，发布为 0.2.4）
+
+- **起因**：用户反馈 Steam Workshop 场景《千咲 不散的春之花》（`3632513108`，3 路 4K H.264 视频纹理 + 69 个文本图层 + 200+ 用户属性）在桌面播放时「略有卡顿」。实时采样运行中的 0.2.3 进程发现：
+  1. 单实例 `Window` 关闭或被遮挡后，详情页里的 Hero 预览（`PackagePreview`）和取景预览（`FramingControls`）均未暂停/销毁，叠加桌面共存活 **3 个 `SceneRenderer` / 9 路 4K `AVPlayer`**，且 `StatusDot` 的 `.repeatForever` 动画与非懒加载的 200+ 控件 `PropertiesPanel` 在后台把主线程 SwiftUI 布局打满到 ~80%，直接抢占 `@MainActor` 的 `MTKViewDelegate.draw(in:)`；整个进程占用 `7.7 GB`（峰值 `12.9 GB`），`IOSurface` 达 `5.0 GB`。
+  2. `SceneVideoTexture` 从未调用 `CVMetalTextureCacheFlush`，且隐藏图层（如已关闭的入场动画视频）也在后台持续 4K 硬解。
+  3. 69 个大部分隐藏的文本图层在加载时预栅格化并预分配 ping-pong 特效缓冲（单实例约 `1.56 GB` GPU 显存），且 `SceneInstance.encodeDrawable` 在可见性检查前调用 `text.update()`，导致隐藏的时钟/FPS 文本在主线程重绘大图。
+- **修复**：
+  - `SceneVideoTexture.swift` / `SceneText.swift` / `SceneInstance.swift`：每次换帧和暂停时调用 `CVMetalTextureCacheFlush(textureCache, 0)`；在 `SceneInstance.encode` 末尾调用 `endFrame()`，连续 2 帧未被绘制的视频纹理自动暂停 `AVPlayer` 并释放缓存表面，待再次绘制时自动恢复。
+  - `SceneText.swift` / `SceneTextures.swift` / `SceneLoader.swift` / `SceneInstance.swift`：`SceneTextTexture` 改为首次绘制时懒栅格化；`text.update(newText)` 移至可见性判断之后；初始不可见的图层延迟到首次绘制（或 `createLayer` 复制模板）时再分配并清空链式特效缓冲与木偶裁剪蒙版目标。
+  - `SceneRenderer.swift`：容器视图监听窗口附着、`didChangeOcclusionStateNotification` 与 `willCloseNotification`，窗口不可见/关闭时同步暂停 `MTKView`、`instance.setPlaying(false)` 与系统音频采集。
+  - `RootView.swift` / `Theme.swift` / `PropertiesPanel.swift` / `WallpaperEngine.swift` / `FramingControls.swift`：主窗口关闭（`windowDisappeared`）时卸载页面释放全部预览渲染器；`StatusDot` 监听 `\.appearsActive`，窗口失焦/后台时停掉脉冲动画；`PropertiesPanel` 改用 `LazyVStack`；`FramingControls` 场景小预览的像素预算降至 `400_000`。
+- **实测对比（千咲场景单实例，`SceneHarness`，2958×1664，Balanced 6MP）**：
+  - 加载 GPU 内存：`1,716 MB` → **`194 MB`**（-88.7%）；加载 footprint：`2,375 MB` → **`735 MB`**。
+  - 15 秒稳定性测试稳态 footprint：`2,927–3,116 MiB` → **`680 MiB`**（-77%）；稳态 Metal 显存：`3,174 MiB` → **`~1,029 MiB`**（-68%）；GPU p90：`12.0 ms` → **`9.3–9.9 ms`**；帧率：`28.9 fps` → **`29.7 fps`**（30 fps 上限）。
+- **锁屏合盖再开盖全黑排查与修复**：
+  - **根因**：查系统日志（`WallpaperAerialsExtension`）发现，此前 5 天内**每一次**解锁（`Presentation Mode: 'locked' -> 'default'`）进入 `.beginRampingDown` 减速过渡时，都会在数毫秒内报 `WallpaperExtensionKit.VideoSampleReadingErrors Code=4`，随即执行 `FlushPrimaryAndFaderLayers` 清空视频层并将播放器卡死在错误态；此后合盖再开盖收到 `Play Without Ramp Called` 时日志直接打印 `Action: Nothing`，锁屏因而全黑。
+  - **对比分析**：拆解 `mov` atom 树对比苹果原生 Aerial 与可正常播放的第三方 Aerial，发现 Lumen 之前编码出的锁屏 `.mov` 开启了 B 帧重排（`has_b_frames=2`，存在 `ctts` 与乱序 PTS），且缺少 `sgpd (tscl)` 与 `sgpd (tsas)` 时域分层元数据；原生和正常视频均携带 `tscl`/`tsas` 时域分层。
+  - **修复**（`RenderedLoopRecorder.swift`、`LockScreenVideoBuilder.swift`、`HEVCTranscoder.swift`）：为所有锁屏 `.mov`（场景/视频/着色器/网页/原生）统一配置 `AVVideoAllowFrameReorderingKey: false`、`kVTCompressionPropertyKey_BaseLayerFrameRate = fps/2`、1 秒关键帧间隔与 ITU-R 709 色彩属性，实测经 `AVMutableMovie` 的 `extend()` 扩展为 1 小时后仍完整保留 `sgpd (tscl)` / `sgpd (tsas)` 且无 `ctts`；同步将 `LockScreenVideoBuilder.Request.cacheKey` 升级为 `aerial-v2` 自动重建并重装。
+- **验证**：
+  - `Tools/test.sh build` 通过；`Tools/test.sh unit` 51/51 通过；`Tools/test.sh shaders` 134/134 通过；用户本地库 24/24 场景 `SceneHarness` 全通过、0 洋红。
+  - 用户实机验证通过：桌面播放恢复流畅，合盖再开盖锁屏壁纸正常显示不再黑屏；新进程在桌面遮挡态 CPU `0.0%`、内存 `576 MB`（修复前 0.2.3 为 `42.8% CPU`、`7.7 GB` 内存）。
+- **未做 / 后续**：
+  - `SceneScript` 的 `getVideoTexture()` 完整播放控制仍归属 T35。
 
 ### 2026-11-26 · claude · T41 场景资源自给（分支 `claude/T41-own-scene-assets`，已合并 `main`，发布为 0.2.3）
 

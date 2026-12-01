@@ -24,7 +24,7 @@ struct PropertiesPanel: View {
                     .font(Theme.TypeScale.body)
                     .foregroundStyle(Theme.Ink.secondary)
             } else {
-                VStack(spacing: 0) {
+                LazyVStack(spacing: 0) {
                     ForEach(Array(visible.enumerated()), id: \.element.id) { index, property in
                         if index > 0 { HairlineDivider() }
                         PropertyRow(property: property, value: values[property.id] ?? property.defaultValue) { newValue in
