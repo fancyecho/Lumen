@@ -14,6 +14,8 @@ enum HEVCTranscoder {
         var scaling: VideoScaling = .fill
         var includeAudio = true
         var fileType: AVFileType = .mp4
+        /// Adds HEVC temporal sub-layers (`tscl`/`tsas`) and disables B-frame reordering for macOS Aerial Lock Screen.
+        var aerialCompatible = false
     }
 
     /// Bitrate that keeps soft, slow wallpaper motion clean in HEVC, capped relative to the
@@ -60,17 +62,29 @@ enum HEVCTranscoder {
         reader.add(videoOutput)
 
         let writer = try AVAssetWriter(outputURL: destination, fileType: options.fileType)
-        let videoInput = AVAssetWriterInput(mediaType: .video, outputSettings: [
+        let roundedFPS = max(2, Int(fps.rounded()))
+        var compression: [String: Any] = [
+            AVVideoAverageBitRateKey: options.bitRate,
+            AVVideoExpectedSourceFrameRateKey: roundedFPS,
+            AVVideoMaxKeyFrameIntervalKey: options.aerialCompatible ? roundedFPS : roundedFPS * 2,
+            AVVideoProfileLevelKey: kVTProfileLevel_HEVC_Main_AutoLevel as String,
+        ]
+        var outputSettings: [String: Any] = [
             AVVideoCodecKey: AVVideoCodecType.hevc,
             AVVideoWidthKey: Int(renderSize.width),
             AVVideoHeightKey: Int(renderSize.height),
-            AVVideoCompressionPropertiesKey: [
-                AVVideoAverageBitRateKey: options.bitRate,
-                AVVideoExpectedSourceFrameRateKey: Int(fps.rounded()),
-                AVVideoMaxKeyFrameIntervalKey: Int(fps.rounded()) * 2,
-                AVVideoProfileLevelKey: kVTProfileLevel_HEVC_Main_AutoLevel as String,
-            ] as [String: Any],
-        ])
+        ]
+        if options.aerialCompatible {
+            compression[AVVideoAllowFrameReorderingKey] = false
+            compression[kVTCompressionPropertyKey_BaseLayerFrameRate as String] = max(1, roundedFPS / 2)
+            outputSettings[AVVideoColorPropertiesKey] = [
+                AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_709_2,
+                AVVideoTransferFunctionKey: AVVideoTransferFunction_ITU_R_709_2,
+                AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2,
+            ]
+        }
+        outputSettings[AVVideoCompressionPropertiesKey] = compression
+        let videoInput = AVAssetWriterInput(mediaType: .video, outputSettings: outputSettings)
         videoInput.expectsMediaDataInRealTime = false
         writer.add(videoInput)
 

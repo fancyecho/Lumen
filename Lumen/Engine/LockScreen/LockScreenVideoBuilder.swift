@@ -32,6 +32,7 @@ enum LockScreenVideoBuilder {
 
         var cacheKey: String {
             let parts: [String] = [
+                "aerial-v2",
                 wallpaperID.uuidString, kind.rawValue, sourceURL?.lastPathComponent ?? "",
                 shader.map { StableHash.hex(of: $0) } ?? "",
                 (scene?.values ?? web?.values ?? native?.values).map(Self.valuesKey) ?? "",
@@ -89,12 +90,10 @@ enum LockScreenVideoBuilder {
         switch request.kind {
         case .video:
             guard let source = request.sourceURL else { throw Failure.noVideoTrack }
-            if needsReencode(request) {
-                loop = workFolder.appending(path: "loop.mov")
-                try await reencode(source, request: request, to: loop) { progress($0 * 0.9) }
-            } else {
-                loop = source
-            }
+            // Always encode once with Aerial-compatible temporal layers and no B-frames; raw user
+            // HEVC files lack `tscl`/`tsas` and crash WallpaperAerialsExtension on unlock ramp-down.
+            loop = workFolder.appending(path: "loop.mov")
+            try await reencode(source, request: request, to: loop) { progress($0 * 0.9) }
         case .scene:
             guard let scene = request.scene else { throw Failure.noVideoTrack }
             loop = workFolder.appending(path: "loop.mov")
@@ -143,15 +142,7 @@ enum LockScreenVideoBuilder {
 
     // MARK: Video
 
-    /// HEVC at display size or below plays as-is; anything else is converted once.
-    private static func needsReencode(_ request: Request) -> Bool {
-        request.sourceCodec != "HEVC"
-            || !request.framing.isCentered
-            || request.scaling != .fill
-            || request.sourceSize.width > 3840 || request.sourceSize.height > 2160
-    }
-
-    /// Converts one loop to HEVC at display size, placing the picture with the wallpaper's framing.
+    /// Converts one loop to Aerial-compatible HEVC at display size, placing the picture with the wallpaper's framing.
     private static func reencode(_ source: URL, request: Request, to destination: URL, progress: @escaping @Sendable (Double) -> Void) async throws {
         let renderSize = evenSize(fitting: request.displaySize, max: CGSize(width: 3840, height: 2160))
         let track = try await AVURLAsset(url: source).loadTracks(withMediaType: .video).first
@@ -163,7 +154,8 @@ enum LockScreenVideoBuilder {
                 framing: request.framing,
                 scaling: request.scaling,
                 includeAudio: false, // the Lock Screen is silent
-                fileType: .mov
+                fileType: .mov,
+                aerialCompatible: true
             ), progress: progress)
         } catch {
             throw Failure.exportFailed(error.localizedDescription)
@@ -250,12 +242,9 @@ enum LockScreenVideoBuilder {
         try? FileManager.default.removeItem(at: destination)
         let writer = try AVAssetWriter(outputURL: destination, fileType: .mov)
         let bitRate = max(6_000_000, Int(Double(width * height * shaderFrameRate) * 0.09))
-        let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
-            AVVideoCodecKey: AVVideoCodecType.hevc,
-            AVVideoWidthKey: width,
-            AVVideoHeightKey: height,
-            AVVideoCompressionPropertiesKey: [AVVideoAverageBitRateKey: bitRate],
-        ])
+        let input = AVAssetWriterInput(mediaType: .video, outputSettings: LoopVideoWriter.outputSettings(
+            width: width, height: height, frameRate: shaderFrameRate, bitRate: bitRate
+        ))
         input.expectsMediaDataInRealTime = false
         let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: [
             kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,

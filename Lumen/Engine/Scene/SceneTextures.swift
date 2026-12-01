@@ -36,6 +36,18 @@ final class SceneTexture {
         self.sampler = sampler
     }
 
+    /// Dynamic texture whose backing GPU texture is rasterized lazily on first draw.
+    init(placeholder: MTLTexture, size: SIMD2<Int>, sampler: MTLSamplerState, dynamic: DynamicTexture) {
+        images = [placeholder]
+        video = dynamic
+        format = .rgba8888
+        flags = []
+        textureSize = SIMD2(Float(max(size.x, 1)), Float(max(size.y, 1)))
+        imageSize = textureSize
+        frames = []
+        self.sampler = sampler
+    }
+
     var texture: MTLTexture { video?.texture() ?? images[0] }
     var resolution: SIMD4<Float> { SIMD4(lowHalf: textureSize, highHalf: imageSize) }
     /// Share of the texture the picture covers (textures are padded to block sizes).

@@ -260,7 +260,7 @@ final class WallpaperEngine {
     }
 
     /// A small, muted renderer for previews in the window.
-    func makePreviewRenderer(for wallpaper: Wallpaper, framing: WallpaperFraming? = nil) -> WallpaperRenderer? {
+    func makePreviewRenderer(for wallpaper: Wallpaper, framing: WallpaperFraming? = nil, pixelBudget: Double? = nil) -> WallpaperRenderer? {
         switch wallpaper.kind {
         case .web:
             guard let package = wallpaper.package else { return nil }
@@ -284,6 +284,7 @@ final class WallpaperEngine {
                 assets: settings.sceneAssets, preview: library.previewURL(for: wallpaper)
             )
             var preview = SceneRenderSettings.preview
+            if let pixelBudget { preview.pixelBudget = pixelBudget }
             preview.scaling = settings.videoScaling
             return try? SceneRenderer(source: source, values: package.resolvedValues, settings: preview, framing: framing ?? wallpaper.resolvedFraming)
         case .native:

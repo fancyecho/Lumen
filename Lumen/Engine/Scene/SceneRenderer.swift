@@ -66,7 +66,7 @@ final class SceneRenderer: NSObject, WallpaperRenderer, PointerAwareRenderer, Pr
     private(set) var skippedFeatures: [String] = []
 
     private let source: Source
-    private let container = NSView()
+    private let container = WindowTrackingView()
     private let metalView: BudgetedMetalView
     private let fallbackView = NSImageView()
     private var noticeLabel: NSTextField?
@@ -80,11 +80,15 @@ final class SceneRenderer: NSObject, WallpaperRenderer, PointerAwareRenderer, Pr
     private var loadGeneration = 0
     private var resolution: SceneResolutionPolicy
     private var memoryPressure: DispatchSourceMemoryPressure?
+    private var occlusionObserver: NSObjectProtocol?
+    private var closeObserver: NSObjectProtocol?
     private var pendingPressureReload = false
     private var framesUntilSample = 0
     private var samplingGeneration = 0
 
     private var isActive = false
+    private var isWindowVisible = true
+    private var isEffectivelyActive: Bool { isActive && isWindowVisible && !isTornDown }
     private var isReady = false
     private var isTornDown = false
     private var readyHandlers: [@MainActor () -> Void] = []
@@ -139,6 +143,9 @@ final class SceneRenderer: NSObject, WallpaperRenderer, PointerAwareRenderer, Pr
         metalView.delegate = self
         metalView.isHidden = true
         container.addSubview(metalView)
+        container.onWindowChange = { [weak self] window in
+            self?.attachWindowObservers(to: window)
+        }
         let pressure = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .main)
         pressure.setEventHandler { [weak self] in
             MainActor.assumeIsolated { self?.reduceForMemoryPressure() }
@@ -146,6 +153,53 @@ final class SceneRenderer: NSObject, WallpaperRenderer, PointerAwareRenderer, Pr
         memoryPressure = pressure
         pressure.activate()
         load()
+    }
+
+    private func attachWindowObservers(to window: NSWindow?) {
+        if let occlusionObserver { NotificationCenter.default.removeObserver(occlusionObserver) }
+        if let closeObserver { NotificationCenter.default.removeObserver(closeObserver) }
+        occlusionObserver = nil
+        closeObserver = nil
+        guard let window, !isTornDown else {
+            setWindowVisible(false)
+            return
+        }
+        setWindowVisible(window.isVisible && window.occlusionState.contains(.visible))
+        occlusionObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.didChangeOcclusionStateNotification, object: window, queue: .main
+        ) { [weak self, weak window] _ in
+            MainActor.assumeIsolated {
+                guard let self, let window else { return }
+                self.setWindowVisible(window.isVisible && window.occlusionState.contains(.visible))
+            }
+        }
+        closeObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.willCloseNotification, object: window, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.setWindowVisible(false) }
+        }
+    }
+
+    private func setWindowVisible(_ visible: Bool) {
+        guard visible != isWindowVisible else { return }
+        isWindowVisible = visible
+        resetSampling()
+        if visible, isActive, pendingPressureReload {
+            pendingPressureReload = false
+            load()
+        }
+        applyPlaybackState()
+    }
+
+    private func applyPlaybackState() {
+        let playing = isEffectivelyActive
+        if !playing {
+            lastFrame = nil
+            cursorInput = SceneCursorInput(reset: true)
+        }
+        metalView.isPaused = !playing || instance == nil
+        instance?.setPlaying(playing)
+        updateAudioCapture()
     }
 
     // MARK: Loading
@@ -187,12 +241,10 @@ final class SceneRenderer: NSObject, WallpaperRenderer, PointerAwareRenderer, Pr
                 self.metalView.isHidden = false
                 self.metalView.pixelBudget = self.resolution.budget * 1.5
                 self.layoutScene()
-                self.metalView.isPaused = !self.isActive
                 instance.sounds?.configure(muted: self.settings.muted, volume: Float(self.settings.volume))
-                instance.setPlaying(self.isActive)
-                self.updateAudioCapture()
+                self.applyPlaybackState()
                 self.onPointerNeedChange?()
-                if !self.isActive { self.metalView.draw() }
+                if !self.isEffectivelyActive, !self.isReady || self.isWindowVisible { self.metalView.draw() }
             case .failure(let error):
                 Log.engine.error("Scene failed to load: \(error.localizedDescription, privacy: .public)")
                 if (error as? SceneLoadError)?.canRetryAtLowerResolution == true,
@@ -239,7 +291,7 @@ final class SceneRenderer: NSObject, WallpaperRenderer, PointerAwareRenderer, Pr
             state = .loading
             notice = .memoryPressure
             releaseScene()
-            if isActive {
+            if isEffectivelyActive {
                 load()
             } else {
                 pendingPressureReload = true
@@ -294,15 +346,13 @@ final class SceneRenderer: NSObject, WallpaperRenderer, PointerAwareRenderer, Pr
         guard !isTornDown, active != isActive else { return }
         isActive = active
         resetSampling()
-        if active, pendingPressureReload {
+        if active, isWindowVisible, pendingPressureReload {
             pendingPressureReload = false
             load()
         }
         cursorInput = SceneCursorInput(reset: true)
         lastFrame = nil
-        metalView.isPaused = !active || instance == nil
-        instance?.setPlaying(active)
-        updateAudioCapture()
+        applyPlaybackState()
     }
 
     func whenReady(_ handler: @escaping @MainActor () -> Void) {
@@ -312,13 +362,18 @@ final class SceneRenderer: NSObject, WallpaperRenderer, PointerAwareRenderer, Pr
     func setFraming(_ framing: WallpaperFraming) {
         self.framing = framing
         layoutScene()
-        if !isActive, instance != nil { metalView.draw() }
+        if !isEffectivelyActive, isWindowVisible, instance != nil { metalView.draw() }
     }
 
     func tearDown() {
         guard !isTornDown else { return }
         isTornDown = true
         invalidateLoad()
+        container.onWindowChange = nil
+        if let occlusionObserver { NotificationCenter.default.removeObserver(occlusionObserver) }
+        if let closeObserver { NotificationCenter.default.removeObserver(closeObserver) }
+        occlusionObserver = nil
+        closeObserver = nil
         memoryPressure?.cancel()
         memoryPressure = nil
         metalView.isPaused = true
@@ -369,7 +424,7 @@ final class SceneRenderer: NSObject, WallpaperRenderer, PointerAwareRenderer, Pr
     }
 
     private func sampleGPU(_ buffer: MTLCommandBuffer) {
-        guard isActive, loadTask == nil, resolution.canReduce else { return }
+        guard isEffectivelyActive, loadTask == nil, resolution.canReduce else { return }
         guard framesUntilSample == 0 else { framesUntilSample -= 1; return }
         framesUntilSample = max(0, settings.frameRate / 4 - 1)
         let generation = samplingGeneration
@@ -392,7 +447,7 @@ final class SceneRenderer: NSObject, WallpaperRenderer, PointerAwareRenderer, Pr
     // MARK: Audio
 
     private var capturesAudio: Bool {
-        isActive && !isTornDown && settings.audioReactive && instance?.usesAudio == true
+        isEffectivelyActive && settings.audioReactive && instance?.usesAudio == true
     }
 
     /// Holds system audio capture only while this scene is playing and listens to it.
@@ -425,7 +480,7 @@ final class SceneRenderer: NSObject, WallpaperRenderer, PointerAwareRenderer, Pr
         // Parallax still follows the nearest edge in the letterbox. Cursor events need a real hit.
         pointerTarget = position.map { SIMD2(min(max($0.x, 0), 1), min(max(1 - $0.y, 0), 1)) }
 
-        guard isActive, let instance, let scripts = instance.scripts else { return }
+        guard isEffectivelyActive, let instance, let scripts = instance.scripts else { return }
         let scale = Float(container.window?.backingScaleFactor ?? 1)
         cursorInput.screen = point.map { SIMD2(Float($0.x), Float($0.y)) * scale }
         switch phase {
@@ -474,7 +529,7 @@ final class SceneRenderer: NSObject, WallpaperRenderer, PointerAwareRenderer, Pr
         if let window = view.window, !window.occlusionState.contains(.visible), isReady { return }
         let now = CACurrentMediaTime()
         let delta = lastFrame.map { min(now - $0, 0.1) } ?? 0
-        if isActive { clock += delta }
+        if isEffectivelyActive { clock += delta }
         lastFrame = now
         advancePointer(delta: Float(delta), document: instance.document)
 
@@ -488,7 +543,7 @@ final class SceneRenderer: NSObject, WallpaperRenderer, PointerAwareRenderer, Pr
         let pointerCanvas: SIMD2<Float>? = pointerTarget.map { SIMD2($0.x * instance.canvas.x, (1 - $0.y) * instance.canvas.y) }
         var frame = SceneInstance.Frame(
             time: Float(clock),
-            delta: isActive ? Float(delta) : 0,
+            delta: isEffectivelyActive ? Float(delta) : 0,
             pointerCanvas: pointerCanvas,
             daytime: daytime,
             pointer: pointer,
@@ -553,5 +608,15 @@ final class SceneRenderer: NSObject, WallpaperRenderer, PointerAwareRenderer, Pr
         let reach = document.canvas.x * 0.025 * document.parallaxAmount * max(document.parallaxMouseInfluence, 0.2) * 2
         let goal = -centred * reach
         parallax += (goal - parallax) * follow
+    }
+}
+
+/// Reports window attach/detach so occluded or closed preview windows pause decoding and rendering.
+private final class WindowTrackingView: NSView {
+    var onWindowChange: ((NSWindow?) -> Void)?
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        onWindowChange?(window)
     }
 }
