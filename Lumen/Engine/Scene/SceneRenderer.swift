@@ -68,7 +68,7 @@ final class SceneRenderer: NSObject, WallpaperRenderer, PointerAwareRenderer, Pr
     private let source: Source
     private let container = WindowTrackingView()
     private let metalView: BudgetedMetalView
-    private let fallbackView = NSImageView()
+    private let fallbackView = NSView()
     private var noticeLabel: NSTextField?
     private let commandQueue: MTLCommandQueue
     private let device: MTLDevice
@@ -83,6 +83,7 @@ final class SceneRenderer: NSObject, WallpaperRenderer, PointerAwareRenderer, Pr
     private var occlusionObserver: NSObjectProtocol?
     private var closeObserver: NSObjectProtocol?
     private var pendingPressureReload = false
+    private var isCriticalMemoryPressure = false
     private var framesUntilSample = 0
     private var samplingGeneration = 0
 
@@ -120,9 +121,11 @@ final class SceneRenderer: NSObject, WallpaperRenderer, PointerAwareRenderer, Pr
 
         container.wantsLayer = true
         container.layer?.backgroundColor = NSColor.black.cgColor
-        fallbackView.imageScaling = .scaleProportionallyUpOrDown
+        fallbackView.wantsLayer = true
+        fallbackView.layer?.masksToBounds = true
         fallbackView.autoresizingMask = [.width, .height]
         fallbackView.isHidden = true
+        updateFallbackScaling()
         container.addSubview(fallbackView)
 
         metalView.colorPixelFormat = .bgra8Unorm
@@ -146,9 +149,11 @@ final class SceneRenderer: NSObject, WallpaperRenderer, PointerAwareRenderer, Pr
         container.onWindowChange = { [weak self] window in
             self?.attachWindowObservers(to: window)
         }
-        let pressure = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .main)
-        pressure.setEventHandler { [weak self] in
-            MainActor.assumeIsolated { self?.reduceForMemoryPressure() }
+        let pressure = DispatchSource.makeMemoryPressureSource(eventMask: [.normal, .warning, .critical], queue: .main)
+        pressure.setEventHandler { [weak self, weak pressure] in
+            guard let pressure else { return }
+            let event = pressure.data
+            MainActor.assumeIsolated { self?.handleMemoryPressureEvent(event) }
         }
         memoryPressure = pressure
         pressure.activate()
@@ -184,7 +189,7 @@ final class SceneRenderer: NSObject, WallpaperRenderer, PointerAwareRenderer, Pr
         guard visible != isWindowVisible else { return }
         isWindowVisible = visible
         resetSampling()
-        if visible, isActive, pendingPressureReload {
+        if visible, isActive, pendingPressureReload, !isCriticalMemoryPressure {
             pendingPressureReload = false
             load()
         }
@@ -235,7 +240,7 @@ final class SceneRenderer: NSObject, WallpaperRenderer, PointerAwareRenderer, Pr
                 self.skippedFeatures = instance.unsupported
                 self.state = .ready
                 self.fallbackView.isHidden = true
-                self.fallbackView.image = nil
+                self.fallbackView.layer?.contents = nil
                 if case .preview = self.notice { self.notice = nil }
                 if case .unavailable = self.notice { self.notice = nil }
                 self.metalView.isHidden = false
@@ -267,13 +272,23 @@ final class SceneRenderer: NSObject, WallpaperRenderer, PointerAwareRenderer, Pr
         lastFrame = nil
         metalView.isPaused = true
         metalView.isHidden = true
-        if fallbackView.image == nil, let preview = source.preview {
-            fallbackView.image = NSImage(contentsOf: preview)
+        if fallbackView.layer?.contents == nil, let preview = source.preview,
+           let cgImage = NSImage(contentsOf: preview)?.cgImage(forProposedRect: nil, context: nil, hints: nil) {
+            fallbackView.layer?.contents = cgImage
         }
+        updateFallbackScaling()
         fallbackView.frame = container.bounds
-        fallbackView.isHidden = fallbackView.image == nil
+        fallbackView.isHidden = fallbackView.layer?.contents == nil
         updateAudioCapture()
         if neededPointer { onPointerNeedChange?() }
+    }
+
+    private func updateFallbackScaling() {
+        switch settings.scaling {
+        case .fill: fallbackView.layer?.contentsGravity = .resizeAspectFill
+        case .fit: fallbackView.layer?.contentsGravity = .resizeAspect
+        case .stretch: fallbackView.layer?.contentsGravity = .resize
+        }
     }
 
     private func useFallback(reason: String) {
@@ -284,24 +299,54 @@ final class SceneRenderer: NSObject, WallpaperRenderer, PointerAwareRenderer, Pr
         markReady()
     }
 
-    private func reduceForMemoryPressure() {
-        guard !isTornDown, state == .ready || state == .loading else { return }
+    private func handleMemoryPressureEvent(_ event: DispatchSource.MemoryPressureEvent) {
+        guard !isTornDown else { return }
+        if event.contains(.normal) {
+            isCriticalMemoryPressure = false
+            if pendingPressureReload, isEffectivelyActive {
+                pendingPressureReload = false
+                if notice == .memoryPressure, resolution.canReduce { notice = nil }
+                load()
+            }
+            return
+        }
+        let isCritical = event.contains(.critical)
+        isCriticalMemoryPressure = isCritical
+        if !isCritical, pendingPressureReload, isEffectivelyActive {
+            pendingPressureReload = false
+            load()
+            return
+        }
+        guard state == .ready || state == .loading else { return }
         let pixels = instance.map { Double($0.renderSize.x * $0.renderSize.y) }
-        if resolution.reduce(renderedPixels: pixels) {
+        let action = resolution.handleMemoryPressure(
+            isCritical: isCritical,
+            isActive: isEffectivelyActive,
+            hasLoadedScene: instance != nil || loadTask != nil,
+            renderedPixels: pixels,
+            now: CACurrentMediaTime()
+        )
+        switch action {
+        case .ignore:
+            break
+        case .releaseUntilActive:
+            state = .loading
+            releaseScene()
+            pendingPressureReload = true
+            invalidateLoad()
+            markReady()
+        case .reloadReduced:
             state = .loading
             notice = .memoryPressure
             releaseScene()
-            if isEffectivelyActive {
-                load()
-            } else {
-                pendingPressureReload = true
-                invalidateLoad()
-                markReady()
-            }
-        } else {
-            pendingPressureReload = false
+            load()
+        case .releaseUntilNormal:
+            state = .loading
+            notice = .memoryPressure
+            releaseScene()
+            pendingPressureReload = true
             invalidateLoad()
-            useFallback(reason: String(localized: "The scene needs more memory than is available."))
+            markReady()
         }
     }
 
@@ -346,7 +391,7 @@ final class SceneRenderer: NSObject, WallpaperRenderer, PointerAwareRenderer, Pr
         guard !isTornDown, active != isActive else { return }
         isActive = active
         resetSampling()
-        if active, isWindowVisible, pendingPressureReload {
+        if active, isWindowVisible, pendingPressureReload, !isCriticalMemoryPressure {
             pendingPressureReload = false
             load()
         }
@@ -396,6 +441,7 @@ final class SceneRenderer: NSObject, WallpaperRenderer, PointerAwareRenderer, Pr
         metalView.preferredFramesPerSecond = newSettings.frameRate
         resetSampling()
         layoutScene()
+        updateFallbackScaling()
         if needsReload {
             resolution = SceneResolutionPolicy(ceiling: newSettings.pixelBudget)
             notice = nil
