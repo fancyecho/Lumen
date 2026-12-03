@@ -1,7 +1,7 @@
 # Lumen · 进度与任务板
 
 > 所有助手共同维护。开工前读，收工时更新（规则见 [`AGENTS.md`](../AGENTS.md)）。
-> 最后更新：2026-12-01 · gemini（T42 场景卡顿、视频纹理缓存、隐藏预览能耗与锁屏合盖黑屏修复，0.2.4 发布）
+> 最后更新：2026-12-02 · gemini（T43 场景内存压力永久降级静态图与静态回退黑边修复，0.2.5 发布）
 
 ## 1. 阶段进度
 
@@ -43,7 +43,7 @@
 | 脚本异常（`LUMEN_SCRIPT_ERRORS=1`，75 个场景） | 6 条（都是场景脚本引用了不存在的图层或媒体集成） |
 | 明显洋红色块 | 0 个（3808922316 洋红块、2983846453/3615984066/3397287008 白/灰块均已修复） |
 | SteamCMD 提示解析（假 steamcmd） | 通过 |
-| 单元测试（`Tools/test.sh unit`） | 43/43 通过 |
+| 单元测试（`Tools/test.sh unit`） | 53/53 通过 |
 
 ## 3. 任务板
 
@@ -87,6 +87,7 @@
 | T35 | 脚本里的视频贴图和贴图动画：`getVideoTexture()`（播放、停止、`addEndedCallback`）和 `getTextureAnimation()` 现在都是占位，例如 3842760548 的多段视频切换不会发生。共 5 个语料场景 | 场景 | 中 | 待认领 | — | 需要 `SceneVideoTexture` 支持不循环播放和结束回调 |
 | T41 | 场景资源自给：用户删除 WallpaperMachine 后，Lumen 借用的 WE 共享 assets 随之消失，36 个场景壁纸全部退回预览图。改为 Lumen 自己保存 `Application Support/Lumen/SceneAssets`，用已有的 Steam 登录下载（SteamCMD 或原生均可），也可以从文件夹导入 | 场景/Steam | 高 | 完成 | claude | 0.2.3 发布。用户的 SteamCMD 缓存登录实测下载成功：depot 431961 约 5 秒，保留 85 MB 的 assets，其余删除；17/17 场景、206/206 着色器通过 |
 | T42 | 场景播放卡顿与后台能耗/显存暴涨 + 锁屏合盖开盖黑屏：视频纹理缓存 flush 与隐藏视频暂停、隐藏文本/特效懒分配、隐藏窗口预览与动画停机；锁屏视频补 HEVC 时域分层（`tscl`/`tsas`）并禁用 B 帧重排修复解锁减速 `VideoSampleReadingErrors Code=4` | 场景/锁屏/UI | 高 | 完成 | gemini | 0.2.4 发布（分支 `gemini/T42-scene-playback-perf`，已合并 `main`）：见交接日志 |
+| T43 | 场景壁纸在系统内存压力下永久退回带上下黑边的静态预览图：修复已卸载时重复 `.warning` 耗尽降档锁死 `.failed`，新增 `.normal` 自动恢复及 `fallbackView` 跟随缩放裁切 | 场景 | 高 | 完成 | gemini | 0.2.5 发布（分支 `gemini/T43-scene-memory-recovery`，已合并 `main`）：见交接日志 |
 | T40 | 场景内存：大精灵图场景（如 1618282820「Kyoto Petals」，5 张 8192² RGBA 共 1.34 GB）让 Lumen 占到 7 GB | 场景 | 高 | 完成 | claude | 0.2.2 发布（分支 `claude/T40-scene-memory`，已合并 `main`）：纹理按需解码进暂存缓冲、上传后清空暂存缓冲；最近邻纹理不再生成用不到的 mipmap；同一场景的桌面、窗口预览、锁屏录制共享已上传的纹理（弱引用）。单份加载 3.07 GB → 1.38 GB，两份同时加载 1.39 GB |
 | T36 | 界面打磨第五、六轮：Steam 密码框不再清空；工具栏搜索框点别处退出输入；创意工坊隐藏底部播放条、侧栏对齐、隐藏滚动条；分段控件外壳贴合；播放列表重新设计；首页等大画面用高清封面；从菜单栏重新打开窗口时尺寸突变；工具栏改为左侧导航、右侧操作 | UI | 高 | 完成 | claude | 已合并 `main` 并推送，随 0.2.1 发布 |
 | T37 | 一眼可见的通用渲染问题：逐个对比 92 个语料场景的渲染和作者预览，修影响多个场景的共性缺陷 | 场景 | 高 | 完成 | claude | 已合并 `main`（分支 `claude/T37-render-fidelity`）：折射粒子（雨滴、水珠）先拷贝帧缓冲，不再画成黑方块，连续的折射粒子层共用一次拷贝；相对关键帧（`relative: true`，片头滑入）按属性原值叠加；形状图层（`shape: quad`，光束 light shafts 的 `DIRECTDRAW`）按画布大小的四边形叠加绘制；特效 `visible` 和着色器常量上的脚本（昼夜渐变、音频条颜色、特效速度，18/92 个场景）开始运行；`createLayer`（见 T34）。用户确认「基本能用」，剩余问题见交接日志「没做」，以后再改 |
@@ -105,6 +106,17 @@
 - 用户的 macOS 是英文系统；要看中文，在 app 内切换语言，或用 `-AppleLanguages "(zh-Hans)"` 启动。
 
 ## 5. 交接日志（新的写在最上面）
+
+### 2026-12-02 · gemini · T43 场景内存压力自动恢复与静态回退缩放修复（分支 `gemini/T43-scene-memory-recovery`，已合并 `main`，发布为 0.2.5）
+
+- **起因**：用户反馈桌面动态场景壁纸在长期运行后退回成了带上下黑边的静态预览图（进程常驻内存仅 80 MB、右上角系统内存 79%）。排查确认是 `SceneRenderer` 内存压力处理的两个共性缺陷：
+  1. `DispatchSource.makeMemoryPressureSource` 仅监听 `[.warning, .critical]` 未监听 `.normal`；当桌面被遮挡时第一次 `.warning` 卸载场景（`instance = nil`，`state = .loading`），后续其他应用持续触发的 `.warning` 仍继续消耗 `SceneResolutionPolicy` 剩余的 3 次降档次数，最终落入 `useFallback()` 把状态永久锁死在 `.failed`，即便系统内存恢复也永不重载。
+  2. `fallbackView` 使用 `NSImageView` 的 `.scaleProportionallyUpOrDown`（Fit），16:9 预览图在 16:10 屏幕上出现上下黑边。
+- **修复**：
+  - `SceneResolutionPolicy.swift`：新增 `MemoryPressureAction` 与 `handleMemoryPressure(isCritical:isActive:hasLoadedScene:renderedPixels:now:)`。已卸载时直接 `.ignore`；桌面非活跃时 `.releaseUntilActive`（不消耗画质降档次数）；活跃状态下对 `.warning` 增加 15 秒冷却且到最低档后保持运行不切静态图，仅 `.critical` 且到最低档时 `.releaseUntilNormal`。
+  - `SceneRenderer.swift`：内存压力源改为监听 `[.normal, .warning, .critical]`，压力恢复 `.normal`（或由 `.critical` 降至 `.warning`）且桌面活跃时自动重新加载场景；`fallbackView` 改用 `CALayer.contentsGravity` 跟随 `settings.scaling`（`.fill` 为 `.resizeAspectFill` 铺满无黑边）。
+  - `LumenTests/SceneResolutionPolicyTests.swift`：补充 2 项回归单测。
+- **验证**：`Tools/test.sh unit`（53/53 通过）、`Tools/test.sh build`、`Tools/test.sh shaders` 通过；用户桌面实测恢复正常，版本更新为 0.2.5（build 7）。
 
 ### 2026-12-01 · gemini · T42 场景卡顿、视频纹理缓存与锁屏合盖黑屏修复（分支 `gemini/T42-scene-playback-perf`，已合并 `main`，发布为 0.2.4）
 
