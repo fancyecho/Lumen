@@ -1,7 +1,7 @@
 # Lumen · 进度与任务板
 
 > 所有助手共同维护。开工前读，收工时更新（规则见 [`AGENTS.md`](../AGENTS.md)）。
-> 最后更新：2026-12-02 · gemini（T43 场景内存压力永久降级静态图与静态回退黑边修复，0.2.5 发布）
+> 最后更新：2026-12-13 · claude（T44 壁纸文件被替换后锁屏视频和桌面静帧跟着重录，0.2.6 发布）
 
 ## 1. 阶段进度
 
@@ -88,7 +88,7 @@
 | T41 | 场景资源自给：用户删除 WallpaperMachine 后，Lumen 借用的 WE 共享 assets 随之消失，36 个场景壁纸全部退回预览图。改为 Lumen 自己保存 `Application Support/Lumen/SceneAssets`，用已有的 Steam 登录下载（SteamCMD 或原生均可），也可以从文件夹导入 | 场景/Steam | 高 | 完成 | claude | 0.2.3 发布。用户的 SteamCMD 缓存登录实测下载成功：depot 431961 约 5 秒，保留 85 MB 的 assets，其余删除；17/17 场景、206/206 着色器通过 |
 | T42 | 场景播放卡顿与后台能耗/显存暴涨 + 锁屏合盖开盖黑屏：视频纹理缓存 flush 与隐藏视频暂停、隐藏文本/特效懒分配、隐藏窗口预览与动画停机；锁屏视频补 HEVC 时域分层（`tscl`/`tsas`）并禁用 B 帧重排修复解锁减速 `VideoSampleReadingErrors Code=4` | 场景/锁屏/UI | 高 | 完成 | gemini | 0.2.4 发布（分支 `gemini/T42-scene-playback-perf`，已合并 `main`）：见交接日志 |
 | T43 | 场景壁纸在系统内存压力下永久退回带上下黑边的静态预览图：修复已卸载时重复 `.warning` 耗尽降档锁死 `.failed`，新增 `.normal` 自动恢复及 `fallbackView` 跟随缩放裁切 | 场景 | 高 | 完成 | gemini | 0.2.5 发布（分支 `gemini/T43-scene-memory-recovery`，已合并 `main`）：见交接日志 |
-| T44 | 壁纸文件内容变了（如替换了 `scene.pkg`），锁屏视频和系统桌面静帧仍是旧画面：`LockScreenVideoBuilder.Request.cacheKey` 只含 ID/参数/裁切/尺寸，`LockScreen/<key>.mov` 存在就直接复用；「重新生成锁屏视频」只清 `InstalledState.cacheKey`，仍装回同一个旧 .mov；`StillFrameSync.stillImage` 同样只要文件存在就复用 | 锁屏/引擎 | 中 | 完成 | claude | 分支 `claude/T44-content-cache-key`（未提交）：新增 `LibraryStore.contentStamp`（播放文件或包目录顶层文件的名称、大小、修改时间），加进锁屏 `cacheKey` 和桌面静帧文件名；「重新生成锁屏视频」先删该 key 的缓存视频。真实 app 实测通过，见交接日志 |
+| T44 | 壁纸文件内容变了（如替换了 `scene.pkg`），锁屏视频和系统桌面静帧仍是旧画面：`LockScreenVideoBuilder.Request.cacheKey` 只含 ID/参数/裁切/尺寸，`LockScreen/<key>.mov` 存在就直接复用；「重新生成锁屏视频」只清 `InstalledState.cacheKey`，仍装回同一个旧 .mov；`StillFrameSync.stillImage` 同样只要文件存在就复用 | 锁屏/引擎 | 中 | 完成 | claude | 0.2.6 发布（分支 `claude/T44-content-cache-key`，已合并 `main`）：新增 `LibraryStore.contentStamp`（播放文件或包目录顶层文件的名称、大小、修改时间），加进锁屏 `cacheKey` 和桌面静帧文件名；「重新生成锁屏视频」先删该 key 的缓存视频。真实 app 实测通过，见交接日志 |
 | T40 | 场景内存：大精灵图场景（如 1618282820「Kyoto Petals」，5 张 8192² RGBA 共 1.34 GB）让 Lumen 占到 7 GB | 场景 | 高 | 完成 | claude | 0.2.2 发布（分支 `claude/T40-scene-memory`，已合并 `main`）：纹理按需解码进暂存缓冲、上传后清空暂存缓冲；最近邻纹理不再生成用不到的 mipmap；同一场景的桌面、窗口预览、锁屏录制共享已上传的纹理（弱引用）。单份加载 3.07 GB → 1.38 GB，两份同时加载 1.39 GB |
 | T36 | 界面打磨第五、六轮：Steam 密码框不再清空；工具栏搜索框点别处退出输入；创意工坊隐藏底部播放条、侧栏对齐、隐藏滚动条；分段控件外壳贴合；播放列表重新设计；首页等大画面用高清封面；从菜单栏重新打开窗口时尺寸突变；工具栏改为左侧导航、右侧操作 | UI | 高 | 完成 | claude | 已合并 `main` 并推送，随 0.2.1 发布 |
 | T37 | 一眼可见的通用渲染问题：逐个对比 92 个语料场景的渲染和作者预览，修影响多个场景的共性缺陷 | 场景 | 高 | 完成 | claude | 已合并 `main`（分支 `claude/T37-render-fidelity`）：折射粒子（雨滴、水珠）先拷贝帧缓冲，不再画成黑方块，连续的折射粒子层共用一次拷贝；相对关键帧（`relative: true`，片头滑入）按属性原值叠加；形状图层（`shape: quad`，光束 light shafts 的 `DIRECTDRAW`）按画布大小的四边形叠加绘制；特效 `visible` 和着色器常量上的脚本（昼夜渐变、音频条颜色、特效速度，18/92 个场景）开始运行；`createLayer`（见 T34）。用户确认「基本能用」，剩余问题见交接日志「没做」，以后再改 |
@@ -108,7 +108,7 @@
 
 ## 5. 交接日志（新的写在最上面）
 
-### 2026-12-13 · claude · T44 壁纸文件被替换后锁屏/静帧不更新（分支 `claude/T44-content-cache-key`，未提交）
+### 2026-12-13 · claude · T44 壁纸文件被替换后锁屏/静帧不更新（分支 `claude/T44-content-cache-key`，已合并 `main`，发布为 0.2.6）
 
 - 起因：用户请我直接改了正在用的场景壁纸的 `scene.pkg`（只动了用户自己的库条目，原包备份在条目的 `original-backup/`），桌面变了，锁屏还是旧画面，点「重新生成锁屏视频」也没用。
 - 根因：锁屏 `cacheKey` 不含文件内容，`LockScreen/<key>.mov` 存在就复用；`rebuild()` 只清 `InstalledState.cacheKey`，又把同一个旧缓存装回去。`StillFrameSync` 的静帧文件名同理。
@@ -118,7 +118,7 @@
   - `StillFrameSync` 视频和包类型的静帧文件名加上指纹前 8 位。
 - 代价：key 格式变了，升级后每个用户的锁屏会在下次刷新时重录一次（场景约 1 分钟 GPU），静帧重新生成一次；之后只在文件真的变了时重录。指纹每次刷新只多一次顶层目录读取。
 - 验证：`Tools/test.sh build` 通过，`unit` 53/53。用 Debug 版在真实 app 里：启动后按新 key 录了新视频；只 `touch` 包文件再重启，又按新指纹录了一份；点「重新生成锁屏视频」，同 key 的视频被重录（修改时间更新）。测完已换回 `/Applications/Lumen.app`。
-- 没做：未提交、未合并；没加单元测试（`contentStamp` 依赖 `LibraryStore` 实例和文件系统）。
+- 没做：没加单元测试（`contentStamp` 依赖 `LibraryStore` 实例和文件系统）。
 
 ### 2026-12-02 · gemini · T43 场景内存压力自动恢复与静态回退缩放修复（分支 `gemini/T43-scene-memory-recovery`，已合并 `main`，发布为 0.2.5）
 
