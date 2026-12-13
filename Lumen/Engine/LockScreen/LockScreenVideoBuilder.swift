@@ -29,11 +29,13 @@ enum LockScreenVideoBuilder {
         let scaling: VideoScaling
         /// Pixel size of the main display; the movie is rendered at (or under) this size.
         let displaySize: CGSize
+        /// `LibraryStore.contentStamp`, so replacing the wallpaper's files re-records the movie.
+        var contentStamp: String = ""
 
         var cacheKey: String {
             let parts: [String] = [
                 "aerial-v2",
-                wallpaperID.uuidString, kind.rawValue, sourceURL?.lastPathComponent ?? "",
+                wallpaperID.uuidString, kind.rawValue, sourceURL?.lastPathComponent ?? "", contentStamp,
                 shader.map { StableHash.hex(of: $0) } ?? "",
                 (scene?.values ?? web?.values ?? native?.values).map(Self.valuesKey) ?? "",
                 "\(framing.horizontal),\(framing.vertical),\(framing.zoom)", scaling.rawValue,
@@ -74,6 +76,12 @@ enum LockScreenVideoBuilder {
             case .writerFailed(let reason): String(localized: "Rendering for the Lock Screen failed: \(reason)")
             }
         }
+    }
+
+    /// Drops the cached movie for `request`, so the next `movie(for:)` records it again.
+    /// The installed copy lives in the Aerial folder and is unaffected.
+    static func discardCachedMovie(for request: Request) {
+        try? FileManager.default.removeItem(at: cacheFolder.appending(path: "\(request.cacheKey).mov"))
     }
 
     /// Returns a cached movie for `request`, building it first if needed.
