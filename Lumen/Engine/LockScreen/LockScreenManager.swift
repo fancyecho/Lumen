@@ -86,6 +86,10 @@ final class LockScreenManager {
     /// Rebuilds and reinstalls even if nothing seems to have changed.
     func rebuild() {
         state?.cacheKey = ""
+        // Clearing the installed key alone would reinstall the same cached movie.
+        if let wallpaper = sourceWallpaper, let request = makeRequest(for: wallpaper) {
+            LockScreenVideoBuilder.discardCachedMovie(for: request)
+        }
         refresh()
     }
 
@@ -316,7 +320,8 @@ final class LockScreenManager {
             native: native,
             framing: wallpaper.resolvedFraming,
             scaling: settings.videoScaling,
-            displaySize: display
+            displaySize: display,
+            contentStamp: library.contentStamp(for: wallpaper)
         )
     }
 

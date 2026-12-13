@@ -81,14 +81,17 @@ final class StillFrameSync {
         let width = Int(pixelSize.width), height = Int(pixelSize.height)
         let framing = wallpaper.resolvedFraming
         let placement = framing.isCentered && scaling == .fill ? "" : "-\(StableHash.hex(of: [framing.horizontal, framing.vertical, framing.zoom]))\(scaling.rawValue)"
+        // A file replaced in place keeps the wallpaper's ID, so the name also carries its content stamp.
+        let stamp = library.contentStamp(for: wallpaper)
+        let content = stamp.isEmpty ? "" : "-\(stamp.prefix(8))"
         let tag: String
         switch wallpaper.kind {
         case .video:
-            tag = "v-\(wallpaper.id.uuidString)-\(wallpaper.video?.optimized?.fileName ?? "source")\(placement)"
+            tag = "v-\(wallpaper.id.uuidString)-\(wallpaper.video?.optimized?.fileName ?? "source")\(content)\(placement)"
         case .shader:
             tag = "s-\(StableHash.hex(of: wallpaper.shader))\(placement)"
         case .web, .scene, .native:
-            tag = "p-\(wallpaper.id.uuidString)\(placement)"
+            tag = "p-\(wallpaper.id.uuidString)\(content)\(placement)"
         }
         let url = AppPaths.stills.appending(path: "\(tag)-\(width)x\(height).jpg")
         if FileManager.default.fileExists(atPath: url.path) { return url }

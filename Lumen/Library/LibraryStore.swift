@@ -93,6 +93,34 @@ final class LibraryStore {
         return AppPaths.folder(for: wallpaper.id).appending(path: package.folder, directoryHint: .isDirectory)
     }
 
+    /// A short hash of the files a wallpaper plays from (names, sizes, modification dates).
+    /// Caches built from those files (the Lock Screen movie, the desktop still) key on it so they
+    /// notice a file replaced in place, which keeps the same ID, settings and framing. Only the
+    /// top level of a package is read, so this is cheap enough for every refresh; an edit deep
+    /// inside an unpacked project is not seen.
+    func contentStamp(for wallpaper: Wallpaper) -> String {
+        let keys: Set<URLResourceKey> = [.fileSizeKey, .contentModificationDateKey]
+        let files: [URL]
+        if wallpaper.kind == .video {
+            files = playbackURL(for: wallpaper).map { [$0] } ?? []
+        } else if let folder = packageFolder(for: wallpaper) {
+            // Files Lumen itself writes next to a package are not the wallpaper's content;
+            // counting them would re-record the Lock Screen whenever a thumbnail is refreshed.
+            let lumenFiles: Set<String> = ["thumb.jpg", "poster.jpg", "optimized.mp4"]
+            files = (try? FileManager.default.contentsOfDirectory(
+                at: folder, includingPropertiesForKeys: Array(keys), options: [.skipsHiddenFiles]
+            ))?.filter { !lumenFiles.contains($0.lastPathComponent) } ?? []
+        } else {
+            return ""
+        }
+        let parts = files.sorted { $0.lastPathComponent < $1.lastPathComponent }.map { url in
+            let values = try? url.resourceValues(forKeys: keys)
+            let modified = values?.contentModificationDate?.timeIntervalSince1970 ?? 0
+            return "\(url.lastPathComponent):\(values?.fileSize ?? 0):\(Int(modified))"
+        }
+        return parts.isEmpty ? "" : StableHash.hex(Data(parts.joined(separator: "|").utf8))
+    }
+
     /// Animated or still preview shipped with a project.
     func previewURL(for wallpaper: Wallpaper) -> URL? {
         guard let folder = packageFolder(for: wallpaper), let preview = wallpaper.package?.preview else { return nil }
