@@ -1,7 +1,7 @@
 # Lumen · 进度与任务板
 
 > 所有助手共同维护。开工前读，收工时更新（规则见 [`AGENTS.md`](../AGENTS.md)）。
-> 最后更新：2026-12-13 · claude（T44 壁纸文件被替换后锁屏视频和桌面静帧跟着重录，0.2.6 发布）
+> 最后更新：2026-12-20 · claude（T45 场景暂停后遇内存压力不再换成放大的预览图，保持原画面）
 
 ## 1. 阶段进度
 
@@ -89,6 +89,7 @@
 | T42 | 场景播放卡顿与后台能耗/显存暴涨 + 锁屏合盖开盖黑屏：视频纹理缓存 flush 与隐藏视频暂停、隐藏文本/特效懒分配、隐藏窗口预览与动画停机；锁屏视频补 HEVC 时域分层（`tscl`/`tsas`）并禁用 B 帧重排修复解锁减速 `VideoSampleReadingErrors Code=4` | 场景/锁屏/UI | 高 | 完成 | gemini | 0.2.4 发布（分支 `gemini/T42-scene-playback-perf`，已合并 `main`）：见交接日志 |
 | T43 | 场景壁纸在系统内存压力下永久退回带上下黑边的静态预览图：修复已卸载时重复 `.warning` 耗尽降档锁死 `.failed`，新增 `.normal` 自动恢复及 `fallbackView` 跟随缩放裁切 | 场景 | 高 | 完成 | gemini | 0.2.5 发布（分支 `gemini/T43-scene-memory-recovery`，已合并 `main`）：见交接日志 |
 | T44 | 壁纸文件内容变了（如替换了 `scene.pkg`），锁屏视频和系统桌面静帧仍是旧画面：`LockScreenVideoBuilder.Request.cacheKey` 只含 ID/参数/裁切/尺寸，`LockScreen/<key>.mov` 存在就直接复用；「重新生成锁屏视频」只清 `InstalledState.cacheKey`，仍装回同一个旧 .mov；`StillFrameSync.stillImage` 同样只要文件存在就复用 | 锁屏/引擎 | 中 | 完成 | claude | 0.2.6 发布（分支 `claude/T44-content-cache-key`，已合并 `main`）：新增 `LibraryStore.contentStamp`（播放文件或包目录顶层文件的名称、大小、修改时间），加进锁屏 `cacheKey` 和桌面静帧文件名；「重新生成锁屏视频」先删该 key 的缓存视频。真实 app 实测通过，见交接日志 |
+| T45 | 场景壁纸暂停后，屏幕变成放大、发虚的创意工坊预览图：暂停中遇到系统内存压力 `.warning`，`releaseUntilActive` 卸载场景后用 `preview.jpg` 按铺满缩放顶替（预览图分辨率低、不跟裁切），而系统长期处在 warn 级别时几乎必现 | 场景 | 高 | 待验证 | claude | 分支 `claude/T45-paused-scene-frame`：内存压力卸载场景时保留 Metal 图层上最后一帧（就是暂停时屏幕上的画面），预览图只给从没画过或加载失败的场景。见交接日志 |
 | T40 | 场景内存：大精灵图场景（如 1618282820「Kyoto Petals」，5 张 8192² RGBA 共 1.34 GB）让 Lumen 占到 7 GB | 场景 | 高 | 完成 | claude | 0.2.2 发布（分支 `claude/T40-scene-memory`，已合并 `main`）：纹理按需解码进暂存缓冲、上传后清空暂存缓冲；最近邻纹理不再生成用不到的 mipmap；同一场景的桌面、窗口预览、锁屏录制共享已上传的纹理（弱引用）。单份加载 3.07 GB → 1.38 GB，两份同时加载 1.39 GB |
 | T36 | 界面打磨第五、六轮：Steam 密码框不再清空；工具栏搜索框点别处退出输入；创意工坊隐藏底部播放条、侧栏对齐、隐藏滚动条；分段控件外壳贴合；播放列表重新设计；首页等大画面用高清封面；从菜单栏重新打开窗口时尺寸突变；工具栏改为左侧导航、右侧操作 | UI | 高 | 完成 | claude | 已合并 `main` 并推送，随 0.2.1 发布 |
 | T37 | 一眼可见的通用渲染问题：逐个对比 92 个语料场景的渲染和作者预览，修影响多个场景的共性缺陷 | 场景 | 高 | 完成 | claude | 已合并 `main`（分支 `claude/T37-render-fidelity`）：折射粒子（雨滴、水珠）先拷贝帧缓冲，不再画成黑方块，连续的折射粒子层共用一次拷贝；相对关键帧（`relative: true`，片头滑入）按属性原值叠加；形状图层（`shape: quad`，光束 light shafts 的 `DIRECTDRAW`）按画布大小的四边形叠加绘制；特效 `visible` 和着色器常量上的脚本（昼夜渐变、音频条颜色、特效速度，18/92 个场景）开始运行；`createLayer`（见 T34）。用户确认「基本能用」，剩余问题见交接日志「没做」，以后再改 |
@@ -107,6 +108,18 @@
 - 用户的 macOS 是英文系统；要看中文，在 app 内切换语言，或用 `-AppleLanguages "(zh-Hans)"` 启动。
 
 ## 5. 交接日志（新的写在最上面）
+
+### 2026-12-20 · claude · T45 暂停的场景遇内存压力后显示放大的预览图（分支 `claude/T45-paused-scene-frame`，未提交）
+
+- 起因：用户反馈当前场景壁纸（辉夜 3687118561）暂停时，屏幕上是放大的预览图。
+- 根因：T43 的策略里，场景不在播放（用户暂停、被遮挡、锁屏等）时收到任何内存压力事件都会 `releaseUntilActive`：卸载场景，再用工程的 `preview.jpg` 铺满屏幕。预览图通常远低于屏幕分辨率，也不跟用户的裁切，所以看起来放大、发虚。本机 `kern.memorystatus_vm_pressure_level` 当时为 2（warn），级别一来回波动就会触发，所以暂停后几乎必现。
+- 改动（只动 `SceneRenderer.swift`）：
+  - `releaseScene(keepingLastFrame:)`：内存压力的三条路径（`releaseUntilActive`、`reloadReduced`、`releaseUntilNormal`）和分配失败降档重试都传 `true`。条件是 Metal 视图正显示着、且画过至少一帧（新增 `hasPresentedFrame`），这时保留 Metal 视图，不切预览图。暂停的 `CAMetalLayer` 本来就一直显示最后呈现的帧，正常暂停时用的就是这一点。
+  - 加载失败（`useFallback`）和从没画过的场景仍用预览图，行为不变。
+  - `releaseUntilActive` 打一条 info 日志，方便以后确认。
+- 代价：无额外内存。场景纹理照样释放；Metal 图层的 drawable 以前隐藏时也一直占着，现在只是不隐藏。恢复播放时照旧重新加载（约 0.5–1.4 秒），这段时间显示冻结的最后一帧，不再闪成预览图。
+- 验证：`Tools/test.sh build` 通过，`unit` 通过。**没在屏幕上复现**：需要退出用户正在用的 Lumen，并用 `memory_pressure -S` 模拟全系统内存压力（可能让浏览器丢掉后台标签页），没有做。
+- 没做：系统桌面静帧（`StillFrameSync`，Mission Control、切换空间时可见）对场景/网页仍用预览图，跟 T32 一样需要渲染器提供读回帧的接口。
 
 ### 2026-12-13 · claude · T44 壁纸文件被替换后锁屏/静帧不更新（分支 `claude/T44-content-cache-key`，已合并 `main`，发布为 0.2.6）
 
