@@ -34,6 +34,8 @@ final class AppModel {
     var pendingDeletion: Wallpaper?
     private(set) var toast: Toast?
 
+    /// Set at launch at login and cleared a few seconds later: a main window that appears in
+    /// that time is closed so Lumen starts quietly in the menu bar.
     @ObservationIgnored var launchedAsLoginItem = false
     @ObservationIgnored private var started = false
 

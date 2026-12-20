@@ -12,3 +12,10 @@ protocol WallpaperRenderer: AnyObject {
     func setFraming(_ framing: WallpaperFraming)
     func tearDown()
 }
+
+/// A renderer that can hand over the frame it is showing, placed as on the desktop.
+@MainActor
+protocol FrameCapturingRenderer: AnyObject {
+    /// `nil` until the wallpaper has drawn something.
+    func captureFrame(pixelSize: CGSize) async -> CGImage?
+}
