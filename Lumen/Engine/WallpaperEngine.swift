@@ -95,7 +95,7 @@ final class WallpaperEngine {
         for screen in NSScreen.screens {
             let displayID = screen.displayUUID
             if settings.syncStillFrame, let id = hosts[displayID]?.wallpaperID, let wallpaper = library.wallpaper(id: id) {
-                stills.sync(wallpaper, on: screen, library: library, scaling: settings.videoScaling)
+                syncStill(wallpaper, on: screen)
             } else {
                 stills.restoreOriginal(for: screen)
             }
@@ -132,17 +132,49 @@ final class WallpaperEngine {
         for (displayID, host) in hosts where host.wallpaperID == wallpaperID {
             host.renderer?.setFraming(wallpaper.resolvedFraming)
             if settings.syncStillFrame, !lockManaged.contains(displayID), let screen = NSScreen.screen(withUUID: displayID) {
-                stills.sync(wallpaper, on: screen, library: library, scaling: settings.videoScaling, debounce: true)
+                syncStill(wallpaper, on: screen, debounce: true)
             }
         }
     }
 
     /// Sends changed user properties to every desktop showing this wallpaper.
     func updateProperties(wallpaperID: UUID) {
-        guard let values = library.wallpaper(id: wallpaperID)?.package?.resolvedValues else { return }
-        for host in hosts.values where host.wallpaperID == wallpaperID {
+        guard let wallpaper = library.wallpaper(id: wallpaperID), let values = wallpaper.package?.resolvedValues else { return }
+        let lockManaged = lockScreenManagedDisplayIDs()
+        for (displayID, host) in hosts where host.wallpaperID == wallpaperID {
             (host.renderer as? PropertyAwareRenderer)?.update(values: values)
+            // Properties change how web pages and scenes look, so their still is rendered again.
+            if settings.syncStillFrame, !lockManaged.contains(displayID), host.renderer is FrameCapturingRenderer,
+               let screen = NSScreen.screen(withUUID: displayID) {
+                syncStill(wallpaper, on: screen, debounce: true)
+            }
         }
+    }
+
+    #if DEBUG
+    func debugWriteLiveFrame(to url: URL) async {
+        guard let screen = NSScreen.screens.first,
+              let renderer = hosts[screen.displayUUID]?.renderer as? FrameCapturingRenderer,
+              let frame = await renderer.captureFrame(pixelSize: screen.pixelSize)
+        else { return Log.engine.error("Debug still: no live frame") }
+        try? MediaInspector.writeJPEG(frame, to: url, quality: 0.9)
+    }
+    #endif
+
+    /// Mirrors the wallpaper into the system desktop picture, from a real frame where the
+    /// renderer can give one.
+    private func syncStill(_ wallpaper: Wallpaper, on screen: NSScreen, debounce: Bool = false) {
+        let displayID = screen.displayUUID
+        var liveFrame: StillFrameSync.LiveFrame?
+        if hosts[displayID]?.renderer is FrameCapturingRenderer {
+            liveFrame = { [weak self] size in
+                guard let host = self?.hosts[displayID], host.wallpaperID == wallpaper.id,
+                      let renderer = host.renderer as? FrameCapturingRenderer
+                else { return nil }
+                return await renderer.captureFrame(pixelSize: size)
+            }
+        }
+        stills.sync(wallpaper, on: screen, library: library, scaling: settings.videoScaling, debounce: debounce, liveFrame: liveFrame)
     }
 
     func forget(wallpaperID: UUID) {
@@ -208,7 +240,7 @@ final class WallpaperEngine {
                 }
                 host.present(renderer, wallpaperID: wallpaper.id, animated: animated && settings.crossfade)
                 if settings.syncStillFrame, !lockManaged.contains(displayID) {
-                    stills.sync(wallpaper, on: screen, library: library, scaling: settings.videoScaling)
+                    syncStill(wallpaper, on: screen)
                 }
             }
         }
@@ -454,7 +486,7 @@ final class WallpaperEngine {
             if settings.syncStillFrame {
                 for screen in NSScreen.screens where !lockManaged.contains(screen.displayUUID) {
                     guard let id = hosts[screen.displayUUID]?.wallpaperID, let wallpaper = library.wallpaper(id: id) else { continue }
-                    stills.sync(wallpaper, on: screen, library: library, scaling: settings.videoScaling)
+                    syncStill(wallpaper, on: screen)
                 }
             } else {
                 for screen in NSScreen.screens where !lockManaged.contains(screen.displayUUID) {

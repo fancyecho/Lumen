@@ -1,7 +1,7 @@
 # Lumen · 进度与任务板
 
 > 所有助手共同维护。开工前读，收工时更新（规则见 [`AGENTS.md`](../AGENTS.md)）。
-> 最后更新：2026-12-20 · claude（T45 场景暂停后遇内存压力不再换成放大的预览图，保持原画面）
+> 最后更新：2026-12-20 · claude（T45 暂停场景保持原画面；T46 菜单栏「打开 Lumen」不出窗口；T47 系统桌面静帧用实时帧，0.2.7 发布）
 
 ## 1. 阶段进度
 
@@ -89,7 +89,9 @@
 | T42 | 场景播放卡顿与后台能耗/显存暴涨 + 锁屏合盖开盖黑屏：视频纹理缓存 flush 与隐藏视频暂停、隐藏文本/特效懒分配、隐藏窗口预览与动画停机；锁屏视频补 HEVC 时域分层（`tscl`/`tsas`）并禁用 B 帧重排修复解锁减速 `VideoSampleReadingErrors Code=4` | 场景/锁屏/UI | 高 | 完成 | gemini | 0.2.4 发布（分支 `gemini/T42-scene-playback-perf`，已合并 `main`）：见交接日志 |
 | T43 | 场景壁纸在系统内存压力下永久退回带上下黑边的静态预览图：修复已卸载时重复 `.warning` 耗尽降档锁死 `.failed`，新增 `.normal` 自动恢复及 `fallbackView` 跟随缩放裁切 | 场景 | 高 | 完成 | gemini | 0.2.5 发布（分支 `gemini/T43-scene-memory-recovery`，已合并 `main`）：见交接日志 |
 | T44 | 壁纸文件内容变了（如替换了 `scene.pkg`），锁屏视频和系统桌面静帧仍是旧画面：`LockScreenVideoBuilder.Request.cacheKey` 只含 ID/参数/裁切/尺寸，`LockScreen/<key>.mov` 存在就直接复用；「重新生成锁屏视频」只清 `InstalledState.cacheKey`，仍装回同一个旧 .mov；`StillFrameSync.stillImage` 同样只要文件存在就复用 | 锁屏/引擎 | 中 | 完成 | claude | 0.2.6 发布（分支 `claude/T44-content-cache-key`，已合并 `main`）：新增 `LibraryStore.contentStamp`（播放文件或包目录顶层文件的名称、大小、修改时间），加进锁屏 `cacheKey` 和桌面静帧文件名；「重新生成锁屏视频」先删该 key 的缓存视频。真实 app 实测通过，见交接日志 |
-| T45 | 场景壁纸暂停后，屏幕变成放大、发虚的创意工坊预览图：暂停中遇到系统内存压力 `.warning`，`releaseUntilActive` 卸载场景后用 `preview.jpg` 按铺满缩放顶替（预览图分辨率低、不跟裁切），而系统长期处在 warn 级别时几乎必现 | 场景 | 高 | 待验证 | claude | 分支 `claude/T45-paused-scene-frame`：内存压力卸载场景时保留 Metal 图层上最后一帧（就是暂停时屏幕上的画面），预览图只给从没画过或加载失败的场景。见交接日志 |
+| T45 | 场景壁纸暂停后，屏幕变成放大、发虚的创意工坊预览图：暂停中遇到系统内存压力 `.warning`，`releaseUntilActive` 卸载场景后用 `preview.jpg` 按铺满缩放顶替（预览图分辨率低、不跟裁切），而系统长期处在 warn 级别时几乎必现 | 场景 | 高 | 完成 | claude | 0.2.7 发布（分支 `claude/T45-paused-scene-frame`，已合并 `main`）：内存压力卸载场景时保留 Metal 图层上最后一帧（就是暂停时屏幕上的画面），预览图只给从没画过或加载失败的场景。见交接日志 |
+| T46 | 开机自启动后不显示窗口，菜单栏「打开 Lumen」也打不开（其他时候偶尔也会）：① 自启动标记 `launchedAsLoginItem` 只在窗口出现时清除，而 SwiftUI 启动时不一定自动开窗（上次退出时窗口关着，系统就恢复成「没有窗口」），标记一直挂着，用户第一次从菜单栏打开的窗口一出现就被关掉；② macOS 14 起 `NSApp.activate()` 只是请求，别的 app 在前台时（自启动、后台启动后）会被拒绝，窗口开在别的 app 后面 | 窗口/菜单栏 | 高 | 完成 | claude | 0.2.7 发布：标记只在启动后 5 秒内有效；新增 `MainWindow.show`：先切 `.regular`、取消隐藏，`openWindow` 后找到 `identifier == "main"` 的窗口 `orderFrontRegardless` + `makeKey`。见交接日志 |
+| T47 | 系统桌面静帧（Mission Control、切换空间、副屏或关掉锁屏时可见）对场景/网页仍用工程预览图，常常分辨率低、裁切不同 | 引擎 | 中 | 完成 | claude | 0.2.7 发布：新增 `FrameCapturingRenderer`（场景离屏重放 present pass 读回，网页用快照），`StillFrameSync` 先放预览图，等 4 秒画面稳定后换成实时帧（`r-` 开头，文件名含属性值哈希）。原生壁纸仍用预览图。T32 的封面帧可以复用这个接口 |
 | T40 | 场景内存：大精灵图场景（如 1618282820「Kyoto Petals」，5 张 8192² RGBA 共 1.34 GB）让 Lumen 占到 7 GB | 场景 | 高 | 完成 | claude | 0.2.2 发布（分支 `claude/T40-scene-memory`，已合并 `main`）：纹理按需解码进暂存缓冲、上传后清空暂存缓冲；最近邻纹理不再生成用不到的 mipmap；同一场景的桌面、窗口预览、锁屏录制共享已上传的纹理（弱引用）。单份加载 3.07 GB → 1.38 GB，两份同时加载 1.39 GB |
 | T36 | 界面打磨第五、六轮：Steam 密码框不再清空；工具栏搜索框点别处退出输入；创意工坊隐藏底部播放条、侧栏对齐、隐藏滚动条；分段控件外壳贴合；播放列表重新设计；首页等大画面用高清封面；从菜单栏重新打开窗口时尺寸突变；工具栏改为左侧导航、右侧操作 | UI | 高 | 完成 | claude | 已合并 `main` 并推送，随 0.2.1 发布 |
 | T37 | 一眼可见的通用渲染问题：逐个对比 92 个语料场景的渲染和作者预览，修影响多个场景的共性缺陷 | 场景 | 高 | 完成 | claude | 已合并 `main`（分支 `claude/T37-render-fidelity`）：折射粒子（雨滴、水珠）先拷贝帧缓冲，不再画成黑方块，连续的折射粒子层共用一次拷贝；相对关键帧（`relative: true`，片头滑入）按属性原值叠加；形状图层（`shape: quad`，光束 light shafts 的 `DIRECTDRAW`）按画布大小的四边形叠加绘制；特效 `visible` 和着色器常量上的脚本（昼夜渐变、音频条颜色、特效速度，18/92 个场景）开始运行；`createLayer`（见 T34）。用户确认「基本能用」，剩余问题见交接日志「没做」，以后再改 |
@@ -108,6 +110,22 @@
 - 用户的 macOS 是英文系统；要看中文，在 app 内切换语言，或用 `-AppleLanguages "(zh-Hans)"` 启动。
 
 ## 5. 交接日志（新的写在最上面）
+
+### 2026-12-20 · claude · T46 菜单栏打不开窗口 + T47 系统桌面静帧用实时帧（同分支 `claude/T45-paused-scene-frame`，已合并 `main`，发布为 0.2.7）
+
+- 起因：用户反馈开机自启动后窗口不出来，菜单栏点「打开 Lumen」也打不开，偶尔其他时候也这样；另外让我把 T45 里提到的静帧问题一起改了。
+- T46 根因（在临时的最小 SwiftUI 程序里复现，`scratchpad/repro`，没进仓库）：
+  - 被杀掉或后台启动后，SwiftUI 有时启动时根本不开窗。Lumen 的 `launchedAsLoginItem` 只在 `RootView.onAppear` 里清除，所以自启动时如果没开窗，标记一直挂着，用户之后第一次从菜单栏打开的窗口一出现就被 `dismissWindow` 关掉。
+  - 用 `open -g` 启动时，`NSApp.activate()` 被拒绝（`isActive == false`），窗口排在前台 app 后面（按 `CGWindowListCopyWindowInfo` 的前后顺序是第 1 位，不是第 0 位）。加 `orderFrontRegardless()` 后到第 0 位。
+- T46 改动：`AppDelegate` 自启动时 5 秒后清标记；新文件 `UI/Root/MainWindow.swift`，菜单栏两个打开按钮都改用它。
+- T47 改动：`WallpaperRenderer.swift` 加 `FrameCapturingRenderer`；`SceneRenderer.captureFrame` 把当前输出纹理按桌面裁切 present 到离屏 BGRA 纹理，blit 到共享缓冲区读回（场景本身不前进，最宽 3840）；`WebRenderer.captureFrame` 暂停时用已有快照，否则 `takeSnapshot`。`StillFrameSync.sync(liveFrame:)` 先放预览图，最多等两轮 4 秒取实时帧；`WallpaperEngine.syncStill` 统一传入，属性变化后也重新生成。
+- 代价：每次换场景/网页壁纸多一次离屏绘制和约 20 MB 的临时读回，生成后按文件名缓存。
+- 新增 Debug 启动参数 `-LumenDebugLoginLaunch`、`-LumenDebugStillFrame`，写进了 TESTING.md。
+- 验证：`build` 通过，`unit` 53/53。真实 app（临时退出用户的 `/Applications` 版，测完重新打开并关回窗口）：
+  - `open -g` 加 `-LumenDebugLoginLaunch YES` 启动后，没有主窗口（安静启动正常）。
+  - 过了 5 秒，用无障碍接口按菜单栏面板的「打开 Lumen」：系统仍然拒绝激活（Claude 还在前台），但 Lumen 窗口排在屏幕最前面，3 秒后仍在。
+  - `-LumenDebugStillFrame` 写出 2940×1912 的实时帧（辉夜，有火花粒子）；工程预览图只有 1024×1024。
+- 没做：真正的「开机登录」没法在测试里触发，自启动路径是用参数模拟的；`StillFrameSync` 换桌面图片这一步没在真机上看到（用户开着锁屏，主屏的系统桌面归锁屏 Aerial 管，静帧不同步）；原生壁纸（Code Sea、PRO）没有读回接口，仍用预览图。
 
 ### 2026-12-20 · claude · T45 暂停的场景遇内存压力后显示放大的预览图（分支 `claude/T45-paused-scene-frame`，未提交）
 

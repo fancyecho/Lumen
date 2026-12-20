@@ -17,29 +17,80 @@ final class StillFrameSync {
         originals = UserDefaults.standard.dictionary(forKey: Self.originalsKey) as? [String: String] ?? [:]
     }
 
-    /// `debounce` waits for a slider drag to settle before rendering a new still.
-    func sync(_ wallpaper: Wallpaper, on screen: NSScreen, library: LibraryStore, scaling: VideoScaling, debounce: Bool = false) {
+    /// The live renderer's current frame at a display's pixel size, or `nil` if it has none yet.
+    typealias LiveFrame = @MainActor (CGSize) async -> CGImage?
+
+    /// Web pages and scenes look settled (intros, fades, particles) after this long.
+    private static let settleSeconds = 4.0
+
+    /// `debounce` waits for a slider drag to settle before rendering a new still. `liveFrame`
+    /// lets web and scene wallpapers use a real frame instead of their project preview, which is
+    /// often small and framed differently.
+    func sync(_ wallpaper: Wallpaper, on screen: NSScreen, library: LibraryStore, scaling: VideoScaling,
+              debounce: Bool = false, liveFrame: LiveFrame? = nil) {
         let displayID = screen.displayUUID
         let pixelSize = screen.pixelSize
         tasks[displayID]?.cancel()
         tasks[displayID] = Task { @MainActor [weak self] in
-            if debounce {
-                try? await Task.sleep(for: .milliseconds(700))
-                guard !Task.isCancelled else { return }
-            }
-            guard let self else { return }
             do {
-                let url = try await self.stillImage(for: wallpaper, pixelSize: pixelSize, library: library, scaling: scaling)
-                guard !Task.isCancelled, let screen = NSScreen.screen(withUUID: displayID) else { return }
-                self.rememberOriginal(for: screen)
-                try NSWorkspace.shared.setDesktopImageURL(url, for: screen, options: [
-                    .imageScaling: NSNumber(value: NSImageScaling.scaleProportionallyUpOrDown.rawValue),
-                    .allowClipping: NSNumber(value: true),
-                ])
+                if debounce { try await Task.sleep(for: .milliseconds(700)) }
+                guard let self else { return }
+                if let liveFrame, wallpaper.kind.hasProjectPreview {
+                    try await self.syncRendered(wallpaper, displayID: displayID, pixelSize: pixelSize,
+                                                library: library, scaling: scaling, liveFrame: liveFrame)
+                } else {
+                    let url = try await self.stillImage(for: wallpaper, pixelSize: pixelSize, library: library, scaling: scaling)
+                    try self.apply(url, to: displayID)
+                }
+            } catch is CancellationError {
             } catch {
                 Log.engine.error("Still frame sync failed: \(error.localizedDescription, privacy: .public)")
             }
         }
+    }
+
+    /// Shows the project preview right away, then replaces it with a frame of the running
+    /// wallpaper once it has settled. Rendered stills are cached like the others.
+    private func syncRendered(_ wallpaper: Wallpaper, displayID: String, pixelSize: CGSize, library: LibraryStore,
+                              scaling: VideoScaling, liveFrame: LiveFrame) async throws {
+        let rendered = renderedStillURL(for: wallpaper, pixelSize: pixelSize, library: library, scaling: scaling)
+        if FileManager.default.fileExists(atPath: rendered.path) {
+            try apply(rendered, to: displayID)
+            return
+        }
+        if let preview = try? await stillImage(for: wallpaper, pixelSize: pixelSize, library: library, scaling: scaling) {
+            try apply(preview, to: displayID)
+        }
+        // A scene that is still loading has no frame yet; give it one more chance.
+        for _ in 0..<2 {
+            try await Task.sleep(for: .seconds(Self.settleSeconds))
+            guard let frame = await liveFrame(pixelSize) else { continue }
+            try Task.checkCancellation()
+            try MediaInspector.writeJPEG(frame, to: rendered, quality: 0.9)
+            pruneStills(keeping: rendered)
+            try apply(rendered, to: displayID)
+            return
+        }
+    }
+
+    private func apply(_ url: URL, to displayID: String) throws {
+        try Task.checkCancellation()
+        guard let screen = NSScreen.screen(withUUID: displayID) else { return }
+        rememberOriginal(for: screen)
+        try NSWorkspace.shared.setDesktopImageURL(url, for: screen, options: [
+            .imageScaling: NSNumber(value: NSImageScaling.scaleProportionallyUpOrDown.rawValue),
+            .allowClipping: NSNumber(value: true),
+        ])
+    }
+
+    /// Named like the preview-based still, plus the property values (they change how it looks).
+    private func renderedStillURL(for wallpaper: Wallpaper, pixelSize: CGSize, library: LibraryStore, scaling: VideoScaling) -> URL {
+        let framing = wallpaper.resolvedFraming
+        let placement = framing.isCentered && scaling == .fill ? "" : "-\(StableHash.hex(of: [framing.horizontal, framing.vertical, framing.zoom]))\(scaling.rawValue)"
+        let stamp = library.contentStamp(for: wallpaper)
+        let content = stamp.isEmpty ? "" : "-\(stamp.prefix(8))"
+        let values = StableHash.hex(of: wallpaper.package?.resolvedValues ?? [:])
+        return AppPaths.stills.appending(path: "r-\(wallpaper.id.uuidString)\(content)-\(values)\(placement)-\(Int(pixelSize.width))x\(Int(pixelSize.height)).jpg")
     }
 
     /// Stops any in-flight sync for `displayID` without touching the system desktop choice
@@ -135,6 +186,16 @@ final class StillFrameSync {
         }
         for file in sorted.dropFirst(16) where file != current && !inUse.contains(file.path) {
             try? FileManager.default.removeItem(at: file)
+        }
+    }
+}
+
+private extension WallpaperKind {
+    /// Kinds whose still otherwise comes from the project's preview image.
+    var hasProjectPreview: Bool {
+        switch self {
+        case .web, .scene, .native: true
+        case .video, .shader: false
         }
     }
 }

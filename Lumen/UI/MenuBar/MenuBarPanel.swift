@@ -232,8 +232,7 @@ struct MenuBarPanel: View {
     }
 
     private func openMainWindow() {
-        openWindow(id: SceneID.main)
-        NSApp.activate()
+        MainWindow.show(using: openWindow)
     }
 
     private func openCurrent() {

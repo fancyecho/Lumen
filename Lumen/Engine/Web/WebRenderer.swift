@@ -30,7 +30,7 @@ protocol PropertyAwareRenderer: AnyObject {
 
 /// Plays an HTML wallpaper in a WKWebView, emulating Wallpaper Engine's web API.
 @MainActor
-final class WebRenderer: NSObject, WallpaperRenderer, PointerAwareRenderer, PropertyAwareRenderer {
+final class WebRenderer: NSObject, WallpaperRenderer, PointerAwareRenderer, PropertyAwareRenderer, FrameCapturingRenderer {
     enum Source {
         case folder(URL, entry: String, id: UUID)
         case remote(URL, id: UUID)
@@ -325,6 +325,16 @@ final class WebRenderer: NSObject, WallpaperRenderer, PointerAwareRenderer, Prop
         guard webView.responds(to: selector), let method = class_getInstanceMethod(WKWebView.self, selector) else { return }
         typealias SetEnabled = @convention(c) (AnyObject, Selector, Bool) -> Void
         unsafeBitCast(method_getImplementation(method), to: SetEnabled.self)(webView, selector, false)
+    }
+
+    /// The page fills the screen, so its snapshot is already placed; a paused page is hidden
+    /// behind the snapshot taken when it paused.
+    func captureFrame(pixelSize: CGSize) async -> CGImage? {
+        guard isReady, !isTornDown else { return nil }
+        if !snapshotView.isHidden, let image = snapshotView.image {
+            return image.cgImage(forProposedRect: nil, context: nil, hints: nil)
+        }
+        return await snapshot()
     }
 
     /// The page as currently drawn.

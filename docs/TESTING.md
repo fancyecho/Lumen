@@ -122,4 +122,8 @@ Tools/test.sh steam
   - 删除自己导入的项目（按 `addedAt` 判断，不要删用户的）。
   - 还原 `displayAssignments`。
   - 确认系统桌面图片和锁屏没有被留在测试状态。
+- Debug 版的启动参数（只在 Debug 构建里有效）：
+  - `-LumenDebugLoginLaunch YES`：按开机自启动处理（启动时自动打开的主窗口会被关掉）。配合 `open -g` 启动，可以模拟登录时别的 app 在前台、激活被系统拒绝的情况。
+  - `-LumenDebugStillFrame <file.jpg>`：启动 8 秒后，把第一块屏幕的系统桌面静帧（从实时渲染器读回）写到这个文件。
+- 用户自己的 Lumen 在 `/Applications`，测试 Debug 版前先退出它，测完重新打开并恢复原来的窗口状态。
 - Steam 的真实登录只能由用户本人在 app 里完成。

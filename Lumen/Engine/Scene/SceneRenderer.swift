@@ -19,7 +19,7 @@ struct SceneRenderSettings: Equatable {
 
 /// Draws a Wallpaper Engine scene with Metal.
 @MainActor
-final class SceneRenderer: NSObject, WallpaperRenderer, PointerAwareRenderer, PropertyAwareRenderer, MTKViewDelegate {
+final class SceneRenderer: NSObject, WallpaperRenderer, PointerAwareRenderer, PropertyAwareRenderer, FrameCapturingRenderer, MTKViewDelegate {
     struct Source {
         let id: UUID
         let folder: URL
@@ -634,6 +634,64 @@ final class SceneRenderer: NSObject, WallpaperRenderer, PointerAwareRenderer, Pr
         hasPresentedFrame = true
         sampleGPU(buffer)
         buffer.commit()
+    }
+
+    // MARK: Frame capture
+
+    /// The last rendered frame, placed as on screen, for the system desktop picture. Presents the
+    /// scene's output texture again into an offscreen target; the scene itself doesn't advance.
+    func captureFrame(pixelSize: CGSize) async -> CGImage? {
+        guard let instance, hasPresentedFrame, !isTornDown else { return nil }
+        let scale = min(1, 3840 / max(pixelSize.width, 1))
+        let width = max(1, Int((pixelSize.width * scale).rounded())), height = max(1, Int((pixelSize.height * scale).rounded()))
+        let bytesPerRow = (width * 4 + 255) / 256 * 256
+        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: width, height: height, mipmapped: false)
+        descriptor.usage = .renderTarget
+        descriptor.storageMode = .private
+        guard let target = device.makeTexture(descriptor: descriptor),
+              let readback = device.makeBuffer(length: bytesPerRow * height, options: .storageModeShared),
+              let buffer = commandQueue.makeCommandBuffer()
+        else { return nil }
+
+        let size = CGSize(width: width, height: height)
+        let content = CGSize(width: CGFloat(instance.canvas.x), height: CGFloat(instance.canvas.y))
+        let placed = framing.rect(for: content, in: CGRect(origin: .zero, size: size), scaling: settings.scaling)
+        var rect = SIMD4<Float>(
+            Float(placed.minX / size.width * 2 - 1), Float(placed.minY / size.height * 2 - 1),
+            Float(placed.width / size.width * 2), Float(placed.height / size.height * 2)
+        )
+        let pass = MTLRenderPassDescriptor()
+        pass.colorAttachments[0].texture = target
+        pass.colorAttachments[0].loadAction = .clear
+        pass.colorAttachments[0].storeAction = .store
+        pass.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 1)
+        guard let encoder = buffer.makeRenderCommandEncoder(descriptor: pass) else { return nil }
+        let utility = instanceUtility(instance)
+        let shownWidth = rect.z / 2 * Float(width), shownHeight = rect.w / 2 * Float(height)
+        let upscaling = shownWidth > Float(instance.outputTexture.width) * 1.04 || shownHeight > Float(instance.outputTexture.height) * 1.04
+        encoder.setRenderPipelineState(upscaling ? utility.presentSharp : utility.present)
+        encoder.setVertexBytes(&rect, length: MemoryLayout<SIMD4<Float>>.size, index: 0)
+        encoder.setFragmentTexture(instance.outputTexture, index: 0)
+        encoder.setFragmentSamplerState(instance.textures.samplers.state(nearest: false, clamp: true), index: 0)
+        encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
+        encoder.endEncoding()
+        guard let blit = buffer.makeBlitCommandEncoder() else { return nil }
+        blit.copy(from: target, sourceSlice: 0, sourceLevel: 0, sourceOrigin: MTLOrigin(), sourceSize: MTLSize(width: width, height: height, depth: 1),
+                  to: readback, destinationOffset: 0, destinationBytesPerRow: bytesPerRow, destinationBytesPerImage: bytesPerRow * height)
+        blit.endEncoding()
+        // Queued behind the frames already in flight, so the output texture holds a finished frame.
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            buffer.addCompletedHandler { _ in continuation.resume() }
+            buffer.commit()
+        }
+        guard buffer.status == .completed,
+              let provider = CGDataProvider(data: Data(bytes: readback.contents(), count: bytesPerRow * height) as CFData),
+              let space = CGColorSpace(name: CGColorSpace.sRGB)
+        else { return nil }
+        // The drawable is BGRA in sRGB; alpha is ignored there too.
+        let info = CGBitmapInfo(rawValue: CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.noneSkipFirst.rawValue)
+        return CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: bytesPerRow,
+                       space: space, bitmapInfo: info, provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
     }
 
     /// Whether the scene is shown noticeably larger than it was rendered (Efficient quality,
