@@ -12,9 +12,13 @@ final class SharedVideoPlayer {
     private var looper: AVPlayerLooper?
     private var clients = Set<ObjectIdentifier>()
     private var activeClients = Set<ObjectIdentifier>()
+    private var isPlaying = false
+    private var ramp: Task<Void, Never>?
+    private var volume: Float
 
     init(url: URL, rate: Float, muted: Bool, volume: Float) {
         self.url = url
+        self.volume = volume
         let asset = AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
         let item = AVPlayerItem(asset: asset)
         player.isMuted = muted
@@ -34,8 +38,9 @@ final class SharedVideoPlayer {
 
     func configure(rate: Float, muted: Bool, volume: Float) {
         player.defaultRate = rate
-        if player.rate != 0 { player.rate = rate }
+        if isPlaying { player.rate = rate }
         player.isMuted = muted
+        self.volume = volume
         player.volume = volume
     }
 
@@ -48,6 +53,7 @@ final class SharedVideoPlayer {
         clients.remove(id)
         activeClients.remove(id)
         if clients.isEmpty {
+            ramp?.cancel()
             player.pause()
             looper?.disableLooping()
             looper = nil
@@ -58,17 +64,35 @@ final class SharedVideoPlayer {
         }
     }
 
-    func setActive(_ active: Bool, for client: AnyObject) {
+    func setActive(_ active: Bool, for client: AnyObject, eased: Bool = false) {
         let id = ObjectIdentifier(client)
         if active { activeClients.insert(id) } else { activeClients.remove(id) }
-        updatePlayback()
+        updatePlayback(eased: eased)
     }
 
-    private func updatePlayback() {
-        if activeClients.isEmpty {
-            if player.rate != 0 { player.pause() }
-        } else if player.rate == 0 {
-            player.play()
+    private func updatePlayback(eased: Bool = false) {
+        let plays = !activeClients.isEmpty
+        guard plays != isPlaying else { return }
+        isPlaying = plays
+        ramp?.cancel()
+        guard eased else {
+            player.volume = volume
+            if plays { player.play() } else { player.pause() }
+            return
+        }
+        // A few steps are enough: slower frames simply stay up a little longer. Sound fades along,
+        // so nobody hears it slur.
+        let steps: [Float] = plays ? [0.3, 0.6, 1] : [0.6, 0.3]
+        ramp = Task { @MainActor [weak self] in
+            for step in steps {
+                guard let self, !Task.isCancelled else { return }
+                self.player.rate = self.player.defaultRate * step
+                self.player.volume = self.volume * (step == 1 ? 1 : step * 0.5)
+                try? await Task.sleep(for: .milliseconds(160))
+            }
+            guard let self, !Task.isCancelled else { return }
+            if !plays { self.player.pause() }
+            self.player.volume = self.volume
         }
     }
 }
@@ -163,9 +187,11 @@ final class VideoRenderer: WallpaperRenderer {
         if isReady { handler() } else { readyHandlers.append(handler) }
     }
 
-    func setActive(_ active: Bool) {
+    func setActive(_ active: Bool) { setActive(active, eased: false) }
+
+    func setActive(_ active: Bool, eased: Bool) {
         guard !isTornDown else { return }
-        shared.setActive(active, for: self)
+        shared.setActive(active, for: self, eased: eased)
     }
 
     func setScaling(_ scaling: VideoScaling) {

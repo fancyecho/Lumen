@@ -28,6 +28,8 @@ final class AppModel {
     let lockScreen: LockScreenManager
     let covers: CoverStore
     let drafts = ShaderDraftStore()
+    let flight = ArtworkFlight()
+    let showcase = Showcase()
     let workshop = WorkshopLibrary()
     let steam: SteamWorkshop
     /// Steam Workshop browsing state; lives here so results survive switching tabs.
@@ -135,7 +137,8 @@ final class AppModel {
 
     // MARK: Actions
 
-    func setWallpaper(_ wallpaper: Wallpaper, on target: DisplayTarget) {
+    /// With a `probe`, the picture there grows to fill the screen for a moment (see `Showcase`).
+    func setWallpaper(_ wallpaper: Wallpaper, on target: DisplayTarget, from probe: ArtworkProbe? = nil) {
         let undo = desktopUndo()
         let stopped = playlists.active
         playlists.stop()
@@ -143,7 +146,18 @@ final class AppModel {
         lockScreen.wallpaperDidChange()
         var message = String(localized: "“\(wallpaper.title)” is on \(label(for: target))")
         if let stopped { message += String(localized: " · “\(stopped.name)” stopped") }
-        showToast(message, symbol: "checkmark.circle.fill", undo: undo)
+        let unveils = probe != nil && settings.unveilsWallpaper && isWindowDisplay(target)
+        // The picture covers the message for the first few seconds, which mustn't come off its time.
+        showToast(message, symbol: "checkmark.circle.fill", undo: undo, extraSeconds: unveils ? 3 : 0)
+        if unveils { showcase.unveil(wallpaper, from: probe) }
+    }
+
+    /// Whether the main window is on a display this target covers; elsewhere there is nothing to unveil here.
+    private func isWindowDisplay(_ target: DisplayTarget) -> Bool {
+        switch target {
+        case .allDisplays: true
+        case .display(let id): MainWindow.window?.screen?.displayUUID == id
+        }
     }
 
     func clearWallpaper(on target: DisplayTarget) {
@@ -340,11 +354,11 @@ final class AppModel {
     /// Long enough to notice the wrong wallpaper went on, or away, and reach for the button.
     private static let undoSeconds = 8.0
 
-    func showToast(_ message: String, symbol: String, undo: (@MainActor () -> Void)? = nil) {
+    func showToast(_ message: String, symbol: String, undo: (@MainActor () -> Void)? = nil, extraSeconds: Double = 0) {
         let toast = Toast(message: message, symbol: symbol, undo: undo)
         withAnimation(.snappy) { self.toast = toast }
         Task { @MainActor in
-            try? await Task.sleep(for: .seconds(undo == nil ? 2.8 : Self.undoSeconds))
+            try? await Task.sleep(for: .seconds((undo == nil ? 2.8 : Self.undoSeconds) + extraSeconds))
             dismiss(toast)
         }
     }

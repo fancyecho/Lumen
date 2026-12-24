@@ -42,6 +42,15 @@ enum PauseReason: Equatable {
         }
     }
 
+    /// Whether somebody may be looking at the desktop as it stops. Behind windows, a lock screen or
+    /// closed eyes there is nobody to glide to a stop for.
+    var isWatched: Bool {
+        switch self {
+        case .user, .lowPower, .battery, .thermal: true
+        case .systemSleep, .displayAsleep, .locked, .screenSaver, .sessionInactive, .covered: false
+        }
+    }
+
     /// Pauses that exist purely to save energy (shown with a leaf accent in the UI).
     var savesEnergy: Bool {
         switch self {

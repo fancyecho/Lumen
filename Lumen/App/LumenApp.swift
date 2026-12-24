@@ -60,11 +60,29 @@ enum SceneID {
 
 struct LumenCommands: Commands {
     let model: AppModel
+    private static let helpURL = URL(string: "https://github.com/fancyecho/Lumen#readme")!
 
     var body: some Commands {
         CommandGroup(replacing: .newItem) {
             Button("Add Wallpapers…") { model.isImporterPresented = true }
                 .keyboardShortcut("o")
+        }
+        CommandMenu("Go") {
+            Button("Back") { model.goBack() }
+                .keyboardShortcut("[")
+                .disabled(model.router.route == nil)
+            Divider()
+            ForEach(Array(AppTab.allCases.enumerated()), id: \.element) { index, tab in
+                Button(tab.title) {
+                    model.router.show(tab)
+                    MainWindow.show()
+                }
+                .keyboardShortcut(KeyEquivalent(Character("\(index + 1)")))
+            }
+        }
+        CommandGroup(replacing: .help) {
+            // The standard item opens a help book Lumen doesn't have.
+            Button("Lumen Help") { NSWorkspace.shared.open(Self.helpURL) }
         }
         CommandMenu("Playback") {
             Button {

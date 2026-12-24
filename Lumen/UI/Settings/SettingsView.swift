@@ -170,7 +170,10 @@ private struct PlaybackSettings: View {
                 Picker("Speed", selection: $settings.playbackRate) {
                     ForEach(Theme.playbackRates, id: \.self) { Text(Theme.rateLabel($0)).tag($0) }
                 }
+            }
+            Section("Changing wallpapers") {
                 Toggle("Cross-fade between wallpapers", isOn: $settings.crossfade)
+                Toggle("Show a wallpaper full screen for a moment when you set it", isOn: $settings.unveilsWallpaper)
             }
             Section("Audio") {
                 Toggle("Play wallpaper audio", isOn: $settings.audioEnabled)
@@ -217,7 +220,7 @@ private struct PerformanceSettings: View {
                     ForEach(ShaderQuality.allCases) { Text($0.title).tag($0) }
                 }
             } header: {
-                Text("Generative wallpapers")
+                Text("Rendered live wallpapers")
             } footer: {
                 Text(settings.shaderQuality.detail + " " + String(localized: "Video wallpapers decode on the media engine and aren't affected."))
             }

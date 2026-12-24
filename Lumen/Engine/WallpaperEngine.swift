@@ -421,7 +421,7 @@ final class WallpaperEngine {
                 if reason == nil, settings.pauseWhenCovered, occlusion.isCovered(displayID) {
                     reason = .covered
                 }
-                host.setActive(reason == nil)
+                host.setActive(reason == nil, eased: reason?.isWatched ?? true)
             }
             updated.append(Display(
                 id: displayID,

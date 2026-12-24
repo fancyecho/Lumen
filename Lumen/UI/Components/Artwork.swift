@@ -21,9 +21,20 @@ struct ThumbnailView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let wallpaper: Wallpaper
-    var resolution: Resolution = .card
-    var crop: Crop = .subject
+    let resolution: Resolution
+    let crop: Crop
     @State private var artwork: Artwork?
+
+    init(wallpaper: Wallpaper, resolution: Resolution = .card, crop: Crop = .subject) {
+        self.wallpaper = wallpaper
+        self.resolution = resolution
+        self.crop = crop
+        // A picture already in memory is there from the first frame, instead of fading in again on
+        // every page it appears on.
+        let cache = ThumbnailCache.shared
+        let cached = (resolution == .poster ? cache.cachedPoster(for: wallpaper) : nil) ?? cache.cachedArtwork(for: wallpaper)
+        _artwork = State(initialValue: cached)
+    }
 
     private struct Source: Equatable {
         let key: String
@@ -43,7 +54,9 @@ struct ThumbnailView: View {
                             .offset(x: rect.minX, y: rect.minY)
                     }
                     .transition(.opacity)
-                    .id(ObjectIdentifier(artwork))
+                    // A sharper copy of the same picture replaces it in place, even mid-animation; a
+                    // rendered cover taking over from a project's own preview cross-fades.
+                    .id(artwork.isWholeFrame)
                 }
             }
             .clipped()
@@ -53,7 +66,7 @@ struct ThumbnailView: View {
                     // The card thumbnail is usually cached already: show it at once, then swap in
                     // the sharp poster without a fade so the picture doesn't blink.
                     if artwork == nil { show(await cache.artwork(for: wallpaper, library: model.library)) }
-                    if let poster = await cache.poster(for: wallpaper, library: model.library) { artwork = poster }
+                    if let poster = await cache.poster(for: wallpaper, library: model.library), !Task.isCancelled { artwork = poster }
                 } else {
                     show(await cache.artwork(for: wallpaper, library: model.library))
                 }
@@ -71,10 +84,27 @@ struct ThumbnailView: View {
     }
 
     private func show(_ loaded: Artwork?) {
+        guard !Task.isCancelled, loaded !== artwork else { return }
         if reduceMotion {
             artwork = loaded
         } else {
             withAnimation(Theme.Motion.smooth) { artwork = loaded }
+        }
+    }
+}
+
+/// A picture that isn't a library wallpaper (a Workshop preview), filling its frame around its subject.
+struct FocusedPicture: View {
+    let artwork: Artwork
+
+    var body: some View {
+        GeometryReader { proxy in
+            let rect = ArtworkPlacement.fill(artwork.image.size, in: proxy.size, focus: artwork.focus)
+            Image(nsImage: artwork.image)
+                .resizable()
+                .interpolation(.high)
+                .frame(width: rect.width, height: rect.height)
+                .offset(x: rect.minX, y: rect.minY)
         }
     }
 }
@@ -99,6 +129,7 @@ struct AmbientGlow: View {
             }
             .task(id: ThumbnailCache.shared.cacheKey(for: wallpaper)) {
                 let loaded = await ThumbnailCache.shared.backdrop(for: wallpaper, library: model.library)
+                guard !Task.isCancelled else { return }
                 if reduceMotion {
                     image = loaded
                 } else {
@@ -115,6 +146,8 @@ struct LiveWallpaperPreview: View {
     var shaderSettings: ShaderRenderSettings = .preview
     /// Web and scene wallpapers show their animated preview unless asked to run for real.
     var rendersLive = false
+    /// More than the default for previews larger than the window.
+    var scenePixelBudget: Double?
 
     /// The still underneath is cropped around this; a preview cropped otherwise would jump.
     private var artwork: Artwork? { ThumbnailCache.shared.cachedArtwork(for: wallpaper) }
@@ -127,7 +160,8 @@ struct LiveWallpaperPreview: View {
                 VideoPreview(
                     url: url,
                     contentSize: wallpaper.video.map { CGSize(width: $0.width, height: $0.height) } ?? .zero,
-                    placement: rendersLive ? .desktop(wallpaper.resolvedFraming, model.settings.videoScaling) : .focus(focus)
+                    placement: rendersLive ? .desktop(wallpaper.resolvedFraming, model.settings.videoScaling) : .focus(focus),
+                    start: ThumbnailCache.videoFrameFraction
                 )
             }
         case .shader:
@@ -136,7 +170,7 @@ struct LiveWallpaperPreview: View {
             }
         case .web, .scene, .native:
             if rendersLive {
-                PackagePreview(wallpaper: wallpaper)
+                PackagePreview(wallpaper: wallpaper, pixelBudget: scenePixelBudget)
             } else if let clip = model.library.coverClipURL(for: wallpaper) {
                 VideoPreview(url: clip, contentSize: artwork?.image.size ?? .zero, placement: .focus(focus))
             } else if let url = model.library.previewURL(for: wallpaper) {
@@ -165,9 +199,10 @@ struct RemoteAnimatedImage: NSViewRepresentable {
     let url: URL
     /// Fill (crop) by default; `false` fits the whole image inside the frame.
     var fills = true
+    var focus = CGPoint(x: 0.5, y: 0.5)
 
     func makeNSView(context: Context) -> AspectFillImageView {
-        let view = AspectFillImageView(image: nil, fills: fills)
+        let view = AspectFillImageView(image: nil, fills: fills, focus: focus)
         load(into: view)
         return view
     }
@@ -257,6 +292,7 @@ extension NSView {
 struct PackagePreview: NSViewRepresentable {
     @Environment(AppModel.self) private var model
     let wallpaper: Wallpaper
+    var pixelBudget: Double?
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -264,7 +300,7 @@ struct PackagePreview: NSViewRepresentable {
         let container = NSView()
         container.wantsLayer = true
         container.alphaValue = 0
-        context.coordinator.build(wallpaper, model: model, in: container)
+        context.coordinator.build(wallpaper, pixelBudget: pixelBudget, model: model, in: container)
         return container
     }
 
@@ -282,8 +318,8 @@ struct PackagePreview: NSViewRepresentable {
         var renderer: WallpaperRenderer?
         private var values: [String: PropertyValue] = [:]
 
-        func build(_ wallpaper: Wallpaper, model: AppModel, in container: NSView) {
-            guard let renderer = model.engine.makePreviewRenderer(for: wallpaper) else { return }
+        func build(_ wallpaper: Wallpaper, pixelBudget: Double?, model: AppModel, in container: NSView) {
+            guard let renderer = model.engine.makePreviewRenderer(for: wallpaper, pixelBudget: pixelBudget) else { return }
             renderer.view.frame = container.bounds
             renderer.view.autoresizingMask = [.width, .height]
             container.addSubview(renderer.view)
@@ -314,6 +350,9 @@ struct VideoPreview: NSViewRepresentable {
     let url: URL
     let contentSize: CGSize
     let placement: Placement
+    /// Where in the video to begin (0…1): the still it fades in over is that frame, so the picture
+    /// starts moving instead of jumping to the opening titles.
+    var start = 0.0
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -323,14 +362,14 @@ struct VideoPreview: NSViewRepresentable {
         let view = PlayerLayerView(playerLayer: layer)
         view.alphaValue = 0
         place(view)
-        context.coordinator.load(url, into: view)
+        context.coordinator.load(url, start: start, into: view)
         return view
     }
 
     func updateNSView(_ view: PlayerLayerView, context: Context) {
         place(view)
         if context.coordinator.url != url {
-            context.coordinator.load(url, into: view)
+            context.coordinator.load(url, start: start, into: view)
         }
     }
 
@@ -358,7 +397,7 @@ struct VideoPreview: NSViewRepresentable {
         private var looper: AVPlayerLooper?
         private var readyObservation: NSKeyValueObservation?
 
-        func load(_ url: URL, into view: PlayerLayerView) {
+        func load(_ url: URL, start: Double, into view: PlayerLayerView) {
             stop()
             self.url = url
             let player = AVQueuePlayer()
@@ -367,12 +406,28 @@ struct VideoPreview: NSViewRepresentable {
             player.automaticallyWaitsToMinimizeStalling = false
             looper = AVPlayerLooper(player: player, templateItem: AVPlayerItem(url: url))
             view.playerLayer.player = player
-            readyObservation = view.playerLayer.observe(\.isReadyForDisplay, options: [.initial, .new]) { [weak view] layer, _ in
-                guard layer.isReadyForDisplay else { return }
-                Task { @MainActor in view?.fadeInPreview() }
-            }
-            player.play()
             self.player = player
+            Task { [weak self, weak view] in
+                if start > 0 { await Self.seek(player, to: start) }
+                guard let self, let view, self.player === player else { return }
+                self.readyObservation = view.playerLayer.observe(\.isReadyForDisplay, options: [.initial, .new]) { [weak view] layer, _ in
+                    guard layer.isReadyForDisplay else { return }
+                    Task { @MainActor in view?.fadeInPreview() }
+                }
+                player.play()
+            }
+        }
+
+        private static func seek(_ player: AVQueuePlayer, to fraction: Double) async {
+            // The looper fills the queue a moment after it is made.
+            for _ in 0..<50 where player.currentItem?.status != .readyToPlay {
+                try? await Task.sleep(for: .milliseconds(20))
+            }
+            guard let item = player.currentItem, item.status == .readyToPlay,
+                  let duration = try? await item.asset.load(.duration), duration.seconds.isFinite
+            else { return }
+            // Loose, like the still's own frame grab: both land on the same nearby key frame.
+            await player.seek(to: CMTime(seconds: duration.seconds * fraction, preferredTimescale: 600))
         }
 
         func stop() {

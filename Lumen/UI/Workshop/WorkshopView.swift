@@ -29,6 +29,7 @@ struct WorkshopView: View {
     @AppStorage("workshopSource") private var source: WorkshopMode = .steam
     @AppStorage("workshopInspector") private var showsInspector = true
     @State private var filter: WorkshopFilter = .all
+    @State private var gridWidth: CGFloat = 860
 
     private var inspectorVisible: Bool { source == .steam && showsInspector }
 
@@ -36,11 +37,11 @@ struct WorkshopView: View {
         HStack(alignment: .top, spacing: 0) {
             ScrollViewReader { proxy in
                 ScrollView {
-                    VStack(alignment: .leading, spacing: Theme.Space.xl) {
+                    VStack(alignment: .leading, spacing: source == .steam ? Theme.Space.lg : Theme.Space.xl) {
                         header
                             .id(Self.topAnchor)
                         if source == .steam {
-                            SteamWorkshopSection()
+                            SteamWorkshopSection(gridWidth: $gridWidth)
                         } else {
                             localContent
                         }
@@ -56,6 +57,8 @@ struct WorkshopView: View {
                 // With the preview panel open the scroller would sit in the gutter between grid and
                 // panel; the pager is the way through the results, so it goes.
                 .scrollIndicators(inspectorVisible ? .never : .automatic)
+                .tracksScroll()
+                .onPageKey { move($0, scroller: proxy) }
                 // A new page starts at the top, like turning a page.
                 .onChange(of: model.workshopBrowser.page) {
                     // After the grid swaps to placeholders, so an animation can't be cut short mid-way.
@@ -76,6 +79,18 @@ struct WorkshopView: View {
         .task(id: source) {
             if source == .local, model.workshop.lastScan == nil { model.workshop.scan() }
         }
+    }
+
+    /// Arrow keys walk through the results with the preview panel following along.
+    private func move(_ key: PageKey, scroller: ScrollViewProxy) -> Bool {
+        let browser = model.workshopBrowser
+        guard inspectorVisible, [.up, .down, .left, .right].contains(key) else { return false }
+        let columns = GridNavigation.columns(in: gridWidth, minimum: SteamWorkshopSection.cardWidth, spacing: Theme.Space.xl)
+        let index = browser.selection.flatMap { selected in browser.items.firstIndex { $0.id == selected.id } }
+        guard let next = GridNavigation.index(after: index, key: key, count: browser.items.count, columns: columns) else { return false }
+        browser.selection = browser.items[next]
+        withAnimation(.smooth(duration: 0.25)) { scroller.scrollTo(browser.items[next].id, anchor: .center) }
+        return true
     }
 
     private static let topAnchor = "workshop-top"
@@ -148,10 +163,9 @@ struct WorkshopView: View {
         }
     }
 
-    private var subtitle: String {
-        if source == .steam {
-            return String(localized: "Browse Wallpaper Engine's Steam Workshop and download straight into your library.")
-        }
+    /// The Steam page needs no introduction, and every line above the grid is a row of pictures less.
+    private var subtitle: String? {
+        guard source == .local else { return nil }
         let workshop = model.workshop
         let names = workshop.sources.map(\.title)
         if names.isEmpty { return String(localized: "No Wallpaper Engine folders found on this Mac yet.") }
@@ -233,23 +247,19 @@ private struct WorkshopCard: View {
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let project: DiscoveredProject
-    @State private var image: NSImage?
+    @State private var image: Artwork?
     @State private var hovering = false
 
     private var existing: Wallpaper? { project.workshopID.flatMap { model.library.wallpaper(workshopID: $0) } }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Theme.Space.sm - 1) {
+        VStack(alignment: .leading, spacing: Theme.Space.snug) {
             // Preview sits in `.overlay` on a fixed 16:9 surface so square 512×512 Workshop previews never stretch the grid.
             Theme.Surface.mediaFill
                 .aspectRatio(16.0 / 9.0, contentMode: .fit)
                 .overlay {
                     if let image {
-                        Image(nsImage: image)
-                            .resizable()
-                            .interpolation(.high)
-                            .aspectRatio(contentMode: .fill)
-                            .transition(.opacity)
+                        FocusedPicture(artwork: image).transition(.opacity)
                     } else {
                         Image(systemName: kindSymbol)
                             .font(.system(size: 22, weight: .light))
@@ -270,23 +280,23 @@ private struct WorkshopCard: View {
                 .clipped()
                 .overlay(alignment: .topLeading) {
                     if let rating = project.contentRating, rating != "Everyone" {
-                        ArtBadge(text: rating).padding(Theme.Space.sm - 2)
+                        ArtBadge(text: rating).padding(Theme.Space.snug)
                     }
                 }
                 .overlay(alignment: .topTrailing) {
                     if existing != nil {
                         ArtBadge(text: String(localized: "In Library"), symbol: "checkmark")
-                            .padding(Theme.Space.sm - 2)
+                            .padding(Theme.Space.snug)
                     } else if !project.isSupported {
                         ArtBadge(text: String(localized: "Windows only"))
-                            .padding(Theme.Space.sm - 2)
+                            .padding(Theme.Space.snug)
                     }
                 }
                 .overlay(alignment: .bottomTrailing) {
                     // Actions appear on hover, like library cards, so the grid stays a calm wall of artwork.
                     if hovering {
                         action
-                            .padding(Theme.Space.sm - 2)
+                            .padding(Theme.Space.snug)
                             .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.92, anchor: .bottomTrailing)))
                     }
                 }
@@ -355,22 +365,16 @@ private struct WorkshopCard: View {
 
 /// Small first-frame thumbnails of project previews, decoded off the main thread.
 enum WorkshopThumbnails {
-    @MainActor private static let cache = NSCache<NSURL, NSImage>()
+    @MainActor private static let cache = NSCache<NSURL, Artwork>()
 
     @MainActor
-    static func image(for url: URL?) async -> NSImage? {
+    static func image(for url: URL?) async -> Artwork? {
         guard let url else { return nil }
         if let cached = cache.object(forKey: url as NSURL) { return cached }
-        let image = await Task.detached(priority: .utility) { () -> NSImage? in
-            guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
-                  let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, [
-                      kCGImageSourceCreateThumbnailFromImageAlways: true,
-                      kCGImageSourceThumbnailMaxPixelSize: 480,
-                  ] as CFDictionary)
-            else { return nil }
-            return NSImage(cgImage: cgImage, size: NSSize(width: cgImage.width, height: cgImage.height))
-        }.value
-        if let image { cache.setObject(image, forKey: url as NSURL) }
+        let decoded = await Task.detached(priority: .utility) { MediaInspector.loadImage(at: url, maxPixelSize: 640) }.value
+        guard let decoded else { return nil }
+        let image = Artwork(decoded, focus: await ArtworkFocus.forCard(decoded), isWholeFrame: false)
+        cache.setObject(image, forKey: url as NSURL)
         return image
     }
 }

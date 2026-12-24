@@ -138,6 +138,13 @@ struct ShaderConfig: Codable, Hashable {
     var detail: Double {
         presetKey.flatMap { BuiltinShaders.preset(key: $0)?.detail } ?? 1
     }
+
+    static let defaultCoverTime = 20.0
+
+    /// Where stills are taken and rendering starts, in shader seconds (already multiplied by speed).
+    var coverTime: Double {
+        presetKey.flatMap { BuiltinShaders.preset(key: $0)?.coverTime } ?? Self.defaultCoverTime
+    }
 }
 
 struct ShaderParams: Codable, Hashable {

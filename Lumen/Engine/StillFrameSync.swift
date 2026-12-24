@@ -140,7 +140,7 @@ final class StillFrameSync {
         case .video:
             tag = "v-\(wallpaper.id.uuidString)-\(wallpaper.video?.optimized?.fileName ?? "source")\(content)\(placement)"
         case .shader:
-            tag = "s-\(StableHash.hex(of: wallpaper.shader))\(placement)"
+            tag = "s2-\(StableHash.hex(of: wallpaper.shader))\(placement)"
         case .web, .scene, .native:
             tag = "p-\(wallpaper.id.uuidString)\(content)\(placement)"
         }
@@ -164,10 +164,9 @@ final class StillFrameSync {
             image = placed
         case .shader:
             guard let config = wallpaper.shader else { throw ShaderError.missingSource }
-            // The desktop renderer starts its clock at 12 shader-seconds; match that frame.
             let scale = min(1, 3840 / max(pixelSize.width, 1))
             let size = CGSize(width: pixelSize.width * scale, height: pixelSize.height * scale)
-            image = try MetalContext.shared.snapshot(of: config, size: size, time: 12 / max(config.params.speed, 0.01), framing: framing)
+            image = try MetalContext.shared.snapshot(of: config, size: size, framing: framing)
         }
         try MediaInspector.writeJPEG(image, to: url, quality: 0.9)
         pruneStills(keeping: url)

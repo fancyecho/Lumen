@@ -237,7 +237,7 @@ struct MenuBarPanel: View {
 
     private func openCurrent() {
         if let wallpaper {
-            model.router.open(wallpaper.kind == .shader ? .studio(wallpaper.id) : .wallpaper(wallpaper.id))
+            model.open(wallpaper)
         } else {
             model.router.show(.library)
         }
@@ -312,6 +312,7 @@ private struct PanelArtwork: View {
                 return
             }
             let loaded = await ThumbnailCache.shared.atmosphere(for: source, library: model.library)
+            guard !Task.isCancelled else { return }
             withAnimation(reduceMotion ? nil : Theme.Motion.backdrop) { atmosphere = loaded }
         }
     }

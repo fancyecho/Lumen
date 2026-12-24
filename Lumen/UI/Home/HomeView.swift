@@ -3,13 +3,16 @@ import SwiftUI
 struct HomeView: View {
     @Environment(AppModel.self) private var model
     @State private var width: CGFloat = 1280
+    @State private var isStageVisible = true
 
     var body: some View {
         let inset = Theme.Layout.inset(for: width)
+        let recent = recent, favorites = favorites
         ScrollView {
             VStack(alignment: .leading, spacing: Theme.Space.section) {
                 HomeStage()
                     .padding(.horizontal, inset)
+                    .onScrollVisibilityChange(threshold: 0.3) { isStageVisible = $0 }
 
                 if !recent.isEmpty {
                     Shelf(title: "Recently added", wallpapers: recent, inset: inset) {
@@ -35,11 +38,21 @@ struct HomeView: View {
             .padding(.bottom, Theme.Space.xxl + Theme.Space.xs)
         }
         .scrollIndicators(.automatic)
+        .tracksScroll()
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        // The stage is the Now Playing bar at full size; the bar takes over once it has scrolled away.
+        .preference(key: HidesNowPlaying.self, value: isStageVisible)
     }
 
-    private var recent: [Wallpaper] { Array(model.library.items.prefix(10)) }
-    private var favorites: [Wallpaper] { Array(model.library.all.filter(\.isFavorite).prefix(10)) }
+    // Every picture appears once on this page: the stage has the one on the desktop, and a favourite
+    // isn't also "recently added".
+    private var recent: [Wallpaper] {
+        Array(model.library.items.lazy.filter { !$0.isFavorite && !isOnStage($0) }.prefix(10))
+    }
+    private var favorites: [Wallpaper] {
+        Array(model.library.all.lazy.filter { $0.isFavorite && !isOnStage($0) }.prefix(10))
+    }
+    private func isOnStage(_ wallpaper: Wallpaper) -> Bool { !model.engine.displays(showing: wallpaper.id).isEmpty }
 }
 
 // MARK: Stage
@@ -53,6 +66,8 @@ private struct HomeStage: View {
     @State private var hovering = false
     @State private var previewing = false
     @State private var hoverTask: Task<Void, Never>?
+    @State private var artworkHeight: CGFloat?
+    @State private var probe = ArtworkProbe()
 
     private var displays: [WallpaperEngine.Display] { model.engine.displays }
 
@@ -72,12 +87,15 @@ private struct HomeStage: View {
             artwork
                 .frame(minWidth: 460, maxWidth: 860)
                 .layoutPriority(1)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { artworkHeight = $0 }
+            // As tall as the picture, like a wall label: the date at its top edge, the title at its foot.
             caption
-                .frame(minWidth: 340, idealWidth: 380, maxWidth: 420, alignment: .leading)
+                .frame(minWidth: 340, idealWidth: 380, maxWidth: 420, minHeight: artworkHeight, alignment: .leading)
             Spacer(minLength: 0)
         }
         .onDisappear(perform: endHover)
-        .onChange(of: isPageCovered) { _, covered in if covered { endHover() } }
+        .onChange(of: isPageCovered) { _, covered in if covered { endHover() } else { offerLook() } }
+        .onChange(of: wallpaper?.id, initial: true) { offerLook() }
     }
 
     // MARK: Artwork
@@ -95,12 +113,8 @@ private struct HomeStage: View {
             }
         }
         .aspectRatio(16.0 / 10.0, contentMode: .fit)
-        .overlay(alignment: .topLeading) {
-            if let display {
-                DisplayStatusPill(display: display).padding(Theme.Space.md)
-            }
-        }
         .artworkFrame(radius: Theme.Radius.xxl, isHovering: hovering, lifts: false)
+        .artworkOrigin(probe)
         .contentShape(Rectangle())
         .onHover(perform: setHovering)
         .onTapGesture(perform: openCurrent)
@@ -132,6 +146,7 @@ private struct HomeStage: View {
     private var caption: some View {
         VStack(alignment: .leading, spacing: Theme.Space.md) {
             Eyebrow(text: greeting)
+            Spacer(minLength: 0)
             if let wallpaper {
                 VStack(alignment: .leading, spacing: Theme.Space.xs) {
                     Text(wallpaper.title)
@@ -162,8 +177,6 @@ private struct HomeStage: View {
                 emptyActions
             }
             if displays.count > 1 { displaySwitcher }
-            HairlineDivider().padding(.vertical, Theme.Space.xxs)
-            stats
         }
     }
 
@@ -206,6 +219,8 @@ private struct HomeStage: View {
             .buttonStyle(.lumenSecondary)
             .disabled(model.library.all.count < 2)
 
+            if let wallpaper { LookButton(wallpaper: wallpaper, probe: probe) }
+
             Button { engine.toggleUserPause() } label: {
                 Image(systemName: engine.userPaused ? "play.fill" : "pause.fill")
                     .contentTransition(.symbolEffect(.replace))
@@ -219,6 +234,7 @@ private struct HomeStage: View {
                 if let display {
                     Button("Use System Wallpaper") { model.clearWallpaper(on: .display(display.id)) }
                 }
+                PlaybackMenuItems(wallpaper: wallpaper)
             } label: {
                 ChromeLabel(isIconOnly: true) { Image(systemName: "ellipsis") }
             }
@@ -265,24 +281,20 @@ private struct HomeStage: View {
         }
     }
 
-    private var stats: some View {
-        let engine = model.engine
-        let playing = engine.displays.filter(\.isPlaying).count
-        return HStack(alignment: .top, spacing: Theme.Space.xl) {
-            StageStat(value: "\(model.library.all.count)", label: "Library")
-            StageStat(value: "\(playing)/\(engine.displays.count)", label: "Live now")
-            StageStat(value: Format.bytes(model.library.totalDiskUsage), label: "On disk")
-        }
-    }
-
     // MARK: Actions
 
     private func openCurrent() {
         if let wallpaper {
-            model.router.open(wallpaper.kind == .shader ? .studio(wallpaper.id) : .wallpaper(wallpaper.id))
+            model.open(wallpaper, from: probe, radius: Theme.Radius.xxl)
         } else {
             model.router.show(.library)
         }
+    }
+
+    /// Space on Home looks at the desktop's own wallpaper.
+    private func offerLook() {
+        guard !isPageCovered else { return }
+        model.showcase.pageSubject = wallpaper.map { .init(wallpaper: $0, probe: probe) }
     }
 
     private func endHover() {
@@ -303,23 +315,6 @@ private struct HomeStage: View {
             try? await Task.sleep(for: .milliseconds(350))
             guard !Task.isCancelled else { return }
             previewing = true
-        }
-    }
-}
-
-/// Big number over a small wide label — a quiet summary under the stage caption.
-private struct StageStat: View {
-    let value: String
-    let label: String
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(verbatim: value)
-                .font(Theme.display(17, weight: .semibold))
-                .monospacedDigit()
-                .foregroundStyle(Theme.Ink.primary)
-                .lineLimit(1)
-            Eyebrow(text: label, color: Theme.Ink.tertiary)
         }
     }
 }

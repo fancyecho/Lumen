@@ -327,16 +327,6 @@
         }
       }
     },
-    "Browse Wallpaper Engine's Steam Workshop and download straight into your library.": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "浏览 Wallpaper Engine 的 Steam 创意工坊，下载后直接进入资源库。"
-          }
-        }
-      }
-    },
     "Browsing works without an account; downloading uses your own Steam sign-in.": {
       "localizations": {
         "zh-Hans": {
@@ -2061,16 +2051,6 @@
         }
       }
     },
-    "Generative wallpapers": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "实时渲染壁纸"
-          }
-        }
-      }
-    },
     "Go back to the system wallpaper on this display": {
       "extractionState": "stale",
       "localizations": {
@@ -2732,16 +2712,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "没有匹配的结果"
-          }
-        }
-      }
-    },
-    "No rotations yet": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "还没有播放列表"
           }
         }
       }
@@ -3699,16 +3669,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "实时渲染 · %lld fps"
-          }
-        }
-      }
-    },
-    "Rendered live on the GPU within a fixed pixel budget. Tune colours and motion, or write your own Metal shader.": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "由 GPU 在固定像素预算内实时渲染。可以调整配色和动效，也可以自己写 Metal 着色器。"
           }
         }
       }
@@ -5070,16 +5030,6 @@
         }
       }
     },
-    "The video already matches your display's shape. Zoom in to make room to move it.": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "视频比例已经和显示器一致，放大后才有移动的空间。"
-          }
-        }
-      }
-    },
     "The wallpaper has no video track.": {
       "localizations": {
         "zh-Hans": {
@@ -6252,6 +6202,106 @@
           "stringUnit": {
             "state": "translated",
             "value": "对「%@」的修改已存为草稿"
+          }
+        }
+      }
+    },
+    "Drawn on the GPU as you watch. Tune colours and motion, or write your own Metal shader.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "由 GPU 边看边画。可以调整配色和动效，也可以自己写 Metal 着色器。"
+          }
+        }
+      }
+    },
+    "No playlists yet": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "还没有播放列表"
+          }
+        }
+      }
+    },
+    "Rendered live wallpapers": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "实时渲染壁纸"
+          }
+        }
+      }
+    },
+    "This wallpaper already matches your display's shape. Zoom in to make room to move it.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这张壁纸的比例和显示器一致，放大后才有移动的余地。"
+          }
+        }
+      }
+    },
+    "Changing wallpapers": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "更换壁纸"
+          }
+        }
+      }
+    },
+    "Go": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "前往"
+          }
+        }
+      }
+    },
+    "Look at it full screen": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "全屏查看"
+          }
+        }
+      }
+    },
+    "Look at it full screen (Space; hold for a quick look)": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "全屏查看（空格键；按住则松手即关）"
+          }
+        }
+      }
+    },
+    "Lumen Help": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lumen 帮助"
+          }
+        }
+      }
+    },
+    "Show a wallpaper full screen for a moment when you set it": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "设为壁纸时，全屏展示片刻"
           }
         }
       }

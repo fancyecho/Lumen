@@ -9,9 +9,9 @@ struct StudioView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: Theme.Space.section - Theme.Space.xs) {
                 PageHeader(
-                    eyebrow: "Studio",
-                    title: "Generative wallpapers",
-                    subtitle: String(localized: "Rendered live on the GPU within a fixed pixel budget. Tune colours and motion, or write your own Metal shader.")
+                    eyebrow: "Rendered live",
+                    title: "Studio",
+                    subtitle: String(localized: "Drawn on the GPU as you watch. Tune colours and motion, or write your own Metal shader.")
                 ) {
                     Button(action: createShader) {
                         Label("New Shader", systemImage: "chevron.left.forwardslash.chevron.right")
@@ -42,6 +42,7 @@ struct StudioView: View {
             .frame(maxWidth: Theme.Layout.galleryMaxWidth, alignment: .leading)
             .frame(maxWidth: .infinity)
         }
+        .tracksScroll()
     }
 
     private func createShader() {

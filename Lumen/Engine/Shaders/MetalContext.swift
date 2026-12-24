@@ -82,8 +82,9 @@ final class MetalContext {
         return cleaned.isEmpty ? raw : cleaned.prefix(6).joined(separator: "\n")
     }
 
-    /// Renders one frame offscreen — used for thumbnails and the system still frame.
-    func snapshot(of config: ShaderConfig, size: CGSize, time: Double = 12, framing: WallpaperFraming = .centered) throws -> CGImage {
+    /// Renders one frame offscreen, at the moment live rendering starts from — used for thumbnails
+    /// and the system still frame.
+    func snapshot(of config: ShaderConfig, size: CGSize, framing: WallpaperFraming = .centered) throws -> CGImage {
         guard let device, let commandQueue else { throw ShaderError.noDevice }
         guard let source = config.resolvedSource else { throw ShaderError.missingSource }
         let pipeline = try pipeline(for: source)
@@ -106,7 +107,7 @@ final class MetalContext {
         pass.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 1)
 
         var uniforms = ShaderUniforms(params: config.params)
-        uniforms.time = Float(time * config.params.speed)
+        uniforms.time = Float(config.coverTime)
         uniforms.resolution = SIMD2(Float(width), Float(height))
         uniforms.framing = framing.shaderVector
 

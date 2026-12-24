@@ -35,6 +35,7 @@ struct WallpaperDetailView: View {
                 .frame(maxWidth: Theme.Layout.detailMaxWidth, alignment: .leading)
                 .frame(maxWidth: .infinity)
             }
+            .tracksScroll()
             .onGeometryChange(for: CGSize.self) { $0.size } action: { viewport = $0 }
             .onAppear { draftTitle = wallpaper.title }
             .onChange(of: titleFocused) { _, focused in
@@ -65,6 +66,7 @@ struct WallpaperDetailView: View {
                     .allowsHitTesting(false)
             }
             .shadow(color: .black.opacity(0.5), radius: 30, y: 16)
+            .artworkHero(wallpaper)
     }
 
     // MARK: Header
@@ -113,7 +115,7 @@ struct WallpaperDetailView: View {
                     if isInUse(wallpaper) {
                         ChromeLabel { Label("In Use", systemImage: "checkmark") }
                     } else {
-                        SetWallpaperButton { target in model.setWallpaper(wallpaper, on: target) }
+                        SetWallpaperButton { target in model.setWallpaper(wallpaper, on: target, from: model.flight.hero) }
                     }
 
                     Button {
@@ -126,6 +128,8 @@ struct WallpaperDetailView: View {
                     .buttonStyle(.lumenIcon)
                     .help(wallpaper.isFavorite ? Text("Remove from Favorites") : Text("Add to Favorites"))
                     .accessibilityLabel(wallpaper.isFavorite ? Text("Remove from Favorites") : Text("Add to Favorites"))
+
+                    LookButton(wallpaper: wallpaper)
 
                     categoryMenu(wallpaper)
 
@@ -268,7 +272,7 @@ private struct PlacementStatus: View {
         }
         .font(Theme.TypeScale.bodyMedium)
         .foregroundStyle(isPlaying ? Theme.playing : Theme.Ink.secondary)
-        .padding(.horizontal, Theme.Space.sm + 2)
+        .padding(.horizontal, Theme.Space.sm)
         .padding(.vertical, 7)
         .background(Capsule().fill(Theme.Surface.base))
         .overlay(Capsule().strokeBorder(isPlaying ? Theme.playing.opacity(0.35) : Theme.Surface.stroke))
@@ -294,7 +298,7 @@ struct AboutPanel: View {
                 if let tags = wallpaper.package?.tags, !tags.isEmpty {
                     FlowLayout(spacing: 6, lineSpacing: 6) {
                         ForEach(tags, id: \.self) { tag in
-                            Text(verbatim: tag)
+                            Text(verbatim: WorkshopText.genre(tag))
                                 .font(Theme.TypeScale.label)
                                 .foregroundStyle(Theme.Ink.secondary)
                                 .padding(.horizontal, 9)

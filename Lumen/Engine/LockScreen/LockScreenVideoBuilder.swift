@@ -36,7 +36,8 @@ enum LockScreenVideoBuilder {
             let parts: [String] = [
                 "aerial-v2",
                 wallpaperID.uuidString, kind.rawValue, sourceURL?.lastPathComponent ?? "", contentStamp,
-                shader.map { StableHash.hex(of: $0) } ?? "",
+                // Numbered like the covers: a redrawn built-in shader needs a new recording.
+                shader.map { "2-" + StableHash.hex(of: $0) } ?? "",
                 (scene?.values ?? web?.values ?? native?.values).map(Self.valuesKey) ?? "",
                 "\(framing.horizontal),\(framing.vertical),\(framing.zoom)", scaling.rawValue,
                 "\(Int(displaySize.width))x\(Int(displaySize.height))",
@@ -268,8 +269,8 @@ enum LockScreenVideoBuilder {
         uniforms.framing = framing.shaderVector
         let frames = Int(shaderLoopSeconds * Double(shaderFrameRate))
         let fadeStart = shaderLoopSeconds - crossfadeSeconds
-        // Match the desktop renderer, whose clock starts at 12 shader-seconds.
-        func shaderTime(_ seconds: Double) -> Float { Float(12 + seconds * config.params.speed) }
+        // Start where the desktop renderer does.
+        func shaderTime(_ seconds: Double) -> Float { Float(config.coverTime + seconds * config.params.speed) }
 
         for frame in 0..<frames {
             let seconds = Double(frame) / Double(shaderFrameRate)

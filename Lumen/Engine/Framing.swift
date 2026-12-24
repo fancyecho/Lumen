@@ -50,6 +50,12 @@ struct WallpaperFraming: Codable, Hashable {
         return CGRect(x: x, y: y, width: size.width, height: size.height)
     }
 
+    /// Which ways content can move at all: at 1× a picture of the display's own shape can't.
+    func room(for contentSize: CGSize, in bounds: CGSize, scaling: VideoScaling) -> (horizontal: Bool, vertical: Bool) {
+        let placed = rect(for: contentSize, in: CGRect(origin: .zero, size: bounds), scaling: scaling)
+        return (abs(placed.width - bounds.width) > bounds.width * 0.005, abs(placed.height - bounds.height) > bounds.height * 0.005)
+    }
+
     /// Same placement in y-down coordinates (Core Graphics bitmaps, video compositions).
     func flippedRect(for contentSize: CGSize, in bounds: CGRect, scaling: VideoScaling) -> CGRect {
         let up = rect(for: contentSize, in: bounds, scaling: scaling)

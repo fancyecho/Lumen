@@ -92,7 +92,8 @@ enum Format {
         case 5..<12: "Good morning"
         case 12..<17: "Good afternoon"
         case 17..<22: "Good evening"
-        default: "Good night"
+        // "Good night" says goodbye.
+        default: "Up late"
         }
     }
 

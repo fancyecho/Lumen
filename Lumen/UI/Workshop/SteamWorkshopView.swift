@@ -6,6 +6,9 @@ struct SteamWorkshopSection: View {
     @Environment(AppModel.self) private var model
     @AppStorage("workshopInspector") private var showsInspector = true
     @State private var sheetItem: WorkshopListing?
+    /// Lets the page work out how many cards an arrow key moves by.
+    @Binding var gridWidth: CGFloat
+    static let cardWidth: CGFloat = 250
 
     var body: some View {
         let browser = model.workshopBrowser
@@ -27,8 +30,6 @@ struct SteamWorkshopSection: View {
     private func controls(_ browser: WorkshopBrowser) -> some View {
         @Bindable var browser = browser
         return VStack(alignment: .leading, spacing: Theme.Space.sm) {
-            searchField
-                .padding(.bottom, Theme.Space.xxs)
             HStack(spacing: Theme.Space.sm) {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: Theme.Space.xs) {
@@ -57,52 +58,39 @@ struct SteamWorkshopSection: View {
                 } label: {
                     Image(systemName: "sidebar.right")
                 }
-                .buttonStyle(LumenButtonStyle(kind: showsInspector ? .primary : .secondary, isIconOnly: true))
+                .buttonStyle(LumenButtonStyle(kind: showsInspector ? .active : .secondary, isIconOnly: true))
                 .help(showsInspector ? Text("Hide Preview") : Text("Show Preview"))
                 .accessibilityLabel(showsInspector ? Text("Hide Preview") : Text("Show Preview"))
             }
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: Theme.Space.xxs) {
-                    FilterChip(title: String(localized: "Any genre"), isSelected: browser.query.genre == nil, style: .quiet) {
-                        browser.query.genre = nil
-                    }
-                    ForEach(WorkshopCatalog.genres, id: \.self) { genre in
-                        FilterChip(title: WorkshopText.genre(genre), isSelected: browser.query.genre == genre, style: .quiet) {
-                            browser.query.genre = browser.query.genre == genre ? nil : genre
+            HStack(spacing: Theme.Space.md) {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: Theme.Space.xxs) {
+                        FilterChip(title: String(localized: "Any genre"), isSelected: browser.query.genre == nil, style: .quiet) {
+                            browser.query.genre = nil
+                        }
+                        ForEach(WorkshopCatalog.genres, id: \.self) { genre in
+                            FilterChip(title: WorkshopText.genre(genre), isSelected: browser.query.genre == genre, style: .quiet) {
+                                browser.query.genre = browser.query.genre == genre ? nil : genre
+                            }
                         }
                     }
+                    .padding(.vertical, 1)
                 }
-                .padding(.vertical, 1)
+                .fadesTrailingEdge()
+                // Where you are in the results, in the row it belongs to instead of one of its own.
+                if !browser.items.isEmpty {
+                    if let count = browser.resultCount {
+                        Text("\(count) results")
+                            .font(Theme.TypeScale.caption)
+                            .monospacedDigit()
+                            .foregroundStyle(Theme.Ink.tertiary)
+                            .fixedSize()
+                    }
+                    WorkshopPager(browser: browser, isCompact: true)
+                        .fixedSize()
+                }
             }
         }
-    }
-
-    private var searchField: some View {
-        @Bindable var router = model.router
-        return HStack(spacing: Theme.Space.sm - 2) {
-            Image(systemName: "magnifyingglass")
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(Theme.Ink.tertiary)
-            TextField("Search the Steam Workshop", text: $router.searchText)
-                .textFieldStyle(.plain)
-                .font(Theme.TypeScale.body)
-                .foregroundStyle(Theme.Ink.primary)
-            if !router.searchText.isEmpty {
-                Button {
-                    router.searchText = ""
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .foregroundStyle(Theme.Ink.tertiary)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(Text("Clear"))
-            }
-        }
-        .padding(.horizontal, Theme.Space.md)
-        .frame(height: 40)
-        .frame(maxWidth: 560)
-        .background(Capsule().fill(Theme.Surface.base))
-        .overlay(Capsule().strokeBorder(Theme.Surface.stroke))
     }
 
     private func sortMenu(_ browser: WorkshopBrowser) -> some View {
@@ -167,7 +155,6 @@ struct SteamWorkshopSection: View {
             }
         } else {
             VStack(alignment: .leading, spacing: Theme.Space.lg) {
-                resultsBar(browser)
                 LazyVGrid(columns: Self.columns, alignment: .leading, spacing: Theme.Space.xxl) {
                     ForEach(browser.items) { item in
                         SteamWorkshopCard(item: item, isSelected: showsInspector && browser.selection?.id == item.id) {
@@ -175,6 +162,7 @@ struct SteamWorkshopSection: View {
                         }
                     }
                 }
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { gridWidth = $0 }
                 WorkshopPager(browser: browser)
                     .frame(maxWidth: .infinity)
                     .padding(.top, Theme.Space.md)
@@ -190,25 +178,13 @@ struct SteamWorkshopSection: View {
         }
     }
 
-    private func resultsBar(_ browser: WorkshopBrowser) -> some View {
-        HStack(spacing: Theme.Space.sm) {
-            if let count = browser.resultCount {
-                Text("\(count) results")
-                    .font(Theme.TypeScale.caption)
-                    .monospacedDigit()
-                    .foregroundStyle(Theme.Ink.tertiary)
-            }
-            Spacer(minLength: 0)
-            WorkshopPager(browser: browser, isCompact: true)
-        }
-    }
-
-    private static let columns = [GridItem(.adaptive(minimum: 250, maximum: 400), spacing: Theme.Space.xl, alignment: .top)]
+    private static let columns = [GridItem(.adaptive(minimum: cardWidth, maximum: 400), spacing: Theme.Space.xl, alignment: .top)]
 
     private var placeholderGrid: some View {
         LazyVGrid(columns: Self.columns, alignment: .leading, spacing: Theme.Space.xxl) {
-            ForEach(0..<8, id: \.self) { _ in
-                VStack(alignment: .leading, spacing: Theme.Space.sm - 1) {
+            // Fills two, three or four columns without a gap.
+            ForEach(0..<12, id: \.self) { _ in
+                VStack(alignment: .leading, spacing: Theme.Space.snug) {
                     Theme.Surface.mediaFill
                         .aspectRatio(16.0 / 9.0, contentMode: .fit)
                         .artworkFrame(lifts: false)
@@ -304,10 +280,10 @@ private struct WorkshopPager: View {
             Text(verbatim: "\(number)")
                 .font(.system(size: 12, weight: .semibold))
                 .monospacedDigit()
-                .foregroundStyle(selected ? Theme.Ink.onLight : Theme.Ink.secondary)
+                .foregroundStyle(selected ? Theme.Ink.primary : Theme.Ink.secondary)
                 .padding(.horizontal, 9)
                 .frame(minWidth: 28, minHeight: 28)
-                .background(Capsule().fill(selected ? Color.white.opacity(0.9) : Theme.Surface.base))
+                .background(Capsule().fill(selected ? Theme.Surface.selected : Theme.Surface.base))
                 .contentShape(Capsule())
         }
         .buttonStyle(.plain)
@@ -395,9 +371,9 @@ private struct WorkshopFiltersMenu: View {
                         Text(verbatim: "\(query.extraFilterCount)")
                             .font(.system(size: 10.5, weight: .bold))
                             .monospacedDigit()
-                            .foregroundStyle(Theme.Ink.onLight)
+                            .foregroundStyle(Theme.Ink.primary)
                             .frame(minWidth: 16, minHeight: 16)
-                            .background(Circle().fill(Color.white.opacity(0.9)))
+                            .background(Circle().fill(Theme.Surface.selected))
                     }
                 }
             }
@@ -419,28 +395,22 @@ private struct SteamWorkshopCard: View {
     let item: WorkshopListing
     var isSelected = false
     let open: () -> Void
-    @State private var still: NSImage?
+    @State private var still: Artwork?
     @State private var hovering = false
     @State private var animating = false
     @State private var hoverTask: Task<Void, Never>?
 
     var body: some View {
         let state = WorkshopItemState(item.id, model: model)
-        VStack(alignment: .leading, spacing: Theme.Space.sm - 1) {
+        VStack(alignment: .leading, spacing: Theme.Space.snug) {
             Theme.Surface.mediaFill
                 .aspectRatio(16.0 / 9.0, contentMode: .fit)
                 .overlay {
-                    if let still {
-                        Image(nsImage: still)
-                            .resizable()
-                            .interpolation(.high)
-                            .aspectRatio(contentMode: .fill)
-                            .transition(.opacity)
-                    }
+                    if let still { FocusedPicture(artwork: still).transition(.opacity) }
                 }
                 .overlay {
                     if animating, let url = item.previewURL {
-                        RemoteAnimatedImage(url: url).transition(.opacity)
+                        RemoteAnimatedImage(url: url, focus: still?.focus ?? ArtworkFocus.fallback).transition(.opacity)
                     }
                 }
                 .overlay {
@@ -450,12 +420,12 @@ private struct SteamWorkshopCard: View {
                 }
                 .clipped()
                 .overlay(alignment: .topTrailing) {
-                    WorkshopStateBadge(state: state).padding(Theme.Space.sm - 2)
+                    WorkshopStateBadge(state: state).padding(Theme.Space.snug)
                 }
                 .overlay(alignment: .bottomTrailing) {
                     if hovering {
                         WorkshopActionButton(item: item, state: state)
-                            .padding(Theme.Space.sm - 2)
+                            .padding(Theme.Space.snug)
                             .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.92, anchor: .bottomTrailing)))
                     }
                 }
@@ -582,7 +552,7 @@ private struct WorkshopDetails: View {
     let item: WorkshopListing
     let style: Style
     var onOpen: () -> Void = {}
-    @State private var still: NSImage?
+    @State private var still: Artwork?
 
     var body: some View {
         let state = WorkshopItemState(item.id, model: model)
@@ -657,7 +627,7 @@ private struct WorkshopDetails: View {
         ZStack {
             Theme.Surface.mediaFill
             if let still {
-                Image(nsImage: still)
+                Image(nsImage: still.image)
                     .resizable()
                     .aspectRatio(contentMode: .fill)
                     .blur(radius: 24)
@@ -735,7 +705,7 @@ private struct StarRating: View {
 struct WorkshopItemSheet: View {
     @Environment(\.dismiss) private var dismiss
     let item: WorkshopListing
-    @State private var still: NSImage?
+    @State private var still: Artwork?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -766,7 +736,7 @@ struct WorkshopItemSheet: View {
         ZStack {
             Theme.Surface.mediaFill
             if let still {
-                Image(nsImage: still)
+                Image(nsImage: still.image)
                     .resizable()
                     .aspectRatio(contentMode: .fill)
                     .blur(radius: 40)
@@ -1035,14 +1005,14 @@ private struct DownloadsPopover: View {
 private struct DownloadListRow: View {
     let download: SteamWorkshop.Download
     let open: (UUID) -> Void
-    @State private var still: NSImage?
+    @State private var still: Artwork?
 
     var body: some View {
-        HStack(spacing: Theme.Space.sm - 2) {
+        HStack(spacing: Theme.Space.snug) {
             Theme.Surface.mediaFill
                 .overlay {
                     if let still {
-                        Image(nsImage: still).resizable().aspectRatio(contentMode: .fill)
+                        Image(nsImage: still.image).resizable().aspectRatio(contentMode: .fill)
                     }
                 }
                 .frame(width: 52, height: 34)

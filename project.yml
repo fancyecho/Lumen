@@ -68,6 +68,8 @@ targets:
       - path: LumenTests
       # Compile the production parsers without starting the app or its desktop engine.
       - path: Lumen/Engine/LockScreen/AerialSystem.swift
+      - path: Lumen/Engine/Renderers/MotionEase.swift
+      - path: Lumen/Engine/Shaders/ShaderPalettes.swift
       - path: Lumen/Engine/Scene/SceneAnimation.swift
       - path: Lumen/Engine/Scene/SceneDocument.swift
       - path: Lumen/Engine/Scene/SceneFileSystem.swift
@@ -76,10 +78,12 @@ targets:
       - path: Lumen/Engine/Scene/TexDecoder.swift
       - path: Lumen/Engine/Scene/Shaders/WEShaderPreprocessor.swift
       - path: Lumen/Library/ArtworkPlacement.swift
+      - path: Lumen/Library/BackdropPainter.swift
       - path: Lumen/Library/WallpaperEngineProject.swift
       - path: Lumen/Library/Steam/SteamCMD.swift
       - path: Lumen/Library/Steam/Native
         excludes: [CArchive]
+      - path: Lumen/UI/Root/GridNavigation.swift
       - path: Lumen/Support/Support.swift
       - path: Lumen/App/AppUpdater.swift
     dependencies:

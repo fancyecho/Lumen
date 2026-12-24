@@ -31,7 +31,7 @@ struct PropertiesPanel: View {
                             let stored: PropertyValue? = newValue == property.defaultValue ? nil : newValue
                             model.setProperty(stored, key: property.id, for: wallpaper.id)
                         }
-                        .padding(.vertical, Theme.Space.sm - 2)
+                        .padding(.vertical, Theme.Space.snug)
                     }
                 }
             }

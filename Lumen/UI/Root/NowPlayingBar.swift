@@ -5,6 +5,7 @@ struct NowPlayingBar: View {
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var focusedDisplayID: String?
+    @State private var probe = ArtworkProbe()
 
     private var display: WallpaperEngine.Display? {
         let displays = model.engine.displays
@@ -21,7 +22,7 @@ struct NowPlayingBar: View {
             Rectangle()
                 .fill(Theme.Surface.divider)
                 .frame(width: 1, height: 26)
-            controls(hasWallpaper: wallpaper != nil)
+            controls(wallpaper)
         }
         .padding(.leading, 7)
         .padding(.trailing, Theme.Space.sm)
@@ -37,7 +38,9 @@ struct NowPlayingBar: View {
                 model.router.show(.library)
                 return
             }
-            model.router.open(wallpaper.kind == .shader ? .studio(wallpaper.id) : .wallpaper(wallpaper.id))
+            // Already on this wallpaper's page: opening it again would only stack a copy.
+            guard model.router.route != .wallpaper(wallpaper.id), model.router.route != .studio(wallpaper.id) else { return }
+            model.open(wallpaper, from: probe, radius: 19)
         } label: {
             HStack(spacing: Theme.Space.sm) {
                 // A pill, so its curve runs parallel to the capsule around it.
@@ -55,6 +58,7 @@ struct NowPlayingBar: View {
                 .frame(width: 62, height: 38)
                 .clipShape(Capsule())
                 .overlay(Capsule().strokeBorder(Theme.Surface.scrimStroke, lineWidth: 0.75))
+                .artworkOrigin(probe)
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(wallpaper?.title ?? String(localized: "Nothing on your desktop yet"))
@@ -109,7 +113,7 @@ struct NowPlayingBar: View {
     }
 
     @ViewBuilder
-    private func controls(hasWallpaper: Bool) -> some View {
+    private func controls(_ wallpaper: Wallpaper?) -> some View {
         let engine = model.engine
         let settings = model.settings
         HStack(spacing: Theme.Space.xxs) {
@@ -126,7 +130,7 @@ struct NowPlayingBar: View {
                     .contentTransition(.symbolEffect(.replace))
             }
             .buttonStyle(BarIconButtonStyle(size: 36))
-            .disabled(!hasWallpaper)
+            .disabled(wallpaper == nil)
             .help(engine.userPaused ? Text("Resume all displays") : Text("Pause all displays"))
 
             if model.playlists.active != nil {
@@ -142,35 +146,72 @@ struct NowPlayingBar: View {
             .disabled(model.library.all.count < 2)
             .help("Surprise me with another wallpaper")
 
-            Button { settings.audioEnabled.toggle() } label: {
-                Image(systemName: settings.audioEnabled ? "speaker.wave.2.fill" : "speaker.slash.fill")
-                    .contentTransition(.symbolEffect(.replace))
-            }
-            .help(settings.audioEnabled ? Text("Mute wallpaper audio") : Text("Play wallpaper audio"))
-
-            Menu {
-                Picker("Speed", selection: Binding(
-                    get: { settings.playbackRate },
-                    set: { settings.playbackRate = $0 }
-                )) {
-                    ForEach(Theme.playbackRates, id: \.self) { rate in
-                        Text(Theme.rateLabel(rate)).tag(rate)
-                    }
+            if let wallpaper, wallpaper.mayHaveSound {
+                Button { settings.audioEnabled.toggle() } label: {
+                    Image(systemName: settings.audioEnabled ? "speaker.wave.2.fill" : "speaker.slash.fill")
+                        .contentTransition(.symbolEffect(.replace))
                 }
-                .pickerStyle(.inline)
-            } label: {
-                Text(verbatim: Theme.rateLabel(settings.playbackRate))
-                    .font(.system(size: 12, weight: .semibold))
-                    .monospacedDigit()
-                    .frame(minWidth: 38)
+                .help(settings.audioEnabled ? Text("Mute wallpaper audio") : Text("Play wallpaper audio"))
             }
-            .menuStyle(.button)
-            .buttonStyle(.plain)
-            .menuIndicator(.hidden)
-            .fixedSize()
-            .help("Video playback speed")
+
+            if wallpaper?.kind == .video {
+                Menu {
+                    SpeedPicker()
+                } label: {
+                    Text(verbatim: Theme.rateLabel(settings.playbackRate))
+                        .font(.system(size: 12, weight: .semibold))
+                        .monospacedDigit()
+                        .frame(minWidth: 38)
+                }
+                .menuStyle(.button)
+                .buttonStyle(.plain)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .help("Video playback speed")
+            }
         }
         .buttonStyle(BarIconButtonStyle())
         .font(.system(size: 13, weight: .semibold))
+    }
+}
+
+extension Wallpaper {
+    /// Whether a sound button would do anything. Scenes and web pages may play sound at any time,
+    /// so they count; shaders never do, and a video says so itself.
+    var mayHaveSound: Bool {
+        switch kind {
+        case .video: video?.hasAudio ?? true
+        case .scene, .web: true
+        case .shader, .native: false
+        }
+    }
+}
+
+private struct SpeedPicker: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        @Bindable var settings = model.settings
+        Picker("Speed", selection: $settings.playbackRate) {
+            ForEach(Theme.playbackRates, id: \.self) { rate in
+                Text(Theme.rateLabel(rate)).tag(rate)
+            }
+        }
+        .pickerStyle(.inline)
+    }
+}
+
+/// Sound and speed as menu items, where the Now Playing bar isn't showing. Only what applies.
+struct PlaybackMenuItems: View {
+    @Environment(AppModel.self) private var model
+    let wallpaper: Wallpaper?
+
+    var body: some View {
+        @Bindable var settings = model.settings
+        if let wallpaper, wallpaper.mayHaveSound || wallpaper.kind == .video {
+            Divider()
+            if wallpaper.mayHaveSound { Toggle("Play wallpaper audio", isOn: $settings.audioEnabled) }
+            if wallpaper.kind == .video { SpeedPicker() }
+        }
     }
 }

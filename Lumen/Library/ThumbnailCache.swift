@@ -25,7 +25,12 @@ final class ThumbnailCache {
 
     private let thumbnails = NSCache<NSString, Artwork>()
     private let backdrops = NSCache<NSString, NSImage>()
-    private let atmospheres = NSCache<NSString, NSImage>()
+    /// A few megabytes each, and only the window and the menu bar panel show one.
+    private let atmospheres: NSCache<NSString, NSImage> = {
+        let cache = NSCache<NSString, NSImage>()
+        cache.countLimit = 5
+        return cache
+    }()
     /// Only a handful of large surfaces show posters at once; each is a few megabytes decoded.
     private let posters: NSCache<NSString, Artwork> = {
         let cache = NSCache<NSString, Artwork>()
@@ -37,7 +42,8 @@ final class ThumbnailCache {
     func cacheKey(for wallpaper: Wallpaper) -> String {
         switch wallpaper.kind {
         case .video: "video-\(wallpaper.id.uuidString)"
-        case .shader: "shader-\(StableHash.hex(of: wallpaper.shader))"
+        // The number changes when a built-in shader is redrawn, so stored covers are made again.
+        case .shader: "shader2-\(StableHash.hex(of: wallpaper.shader))"
         case .web, .scene, .native: "package-\(wallpaper.id.uuidString)"
         }
     }
@@ -49,6 +55,10 @@ final class ThumbnailCache {
     /// The card-sized picture if it is already in memory.
     func cachedArtwork(for wallpaper: Wallpaper) -> Artwork? {
         thumbnails.object(forKey: cacheKey(for: wallpaper) as NSString)
+    }
+
+    func cachedPoster(for wallpaper: Wallpaper) -> Artwork? {
+        posters.object(forKey: cacheKey(for: wallpaper) as NSString)
     }
 
     func artwork(for wallpaper: Wallpaper, library: LibraryStore) async -> Artwork? {
@@ -70,7 +80,7 @@ final class ThumbnailCache {
                     max($0.width, $0.height) >= 640 && video.hasShape(of: CGSize(width: $0.width, height: $0.height))
                 } ?? false
                 guard let source, !isUsable,
-                      let frame = try? await MediaInspector.frame(of: source, maxPixelSize: CGSize(width: 960, height: 960), at: 0.08)
+                      let frame = try? await MediaInspector.frame(of: source, maxPixelSize: CGSize(width: 960, height: 960), at: Self.videoFrameFraction)
                 else { return stored }
                 try? MediaInspector.writeJPEG(frame, to: url, quality: 0.88)
                 return frame
@@ -86,7 +96,7 @@ final class ThumbnailCache {
             if FileManager.default.fileExists(atPath: file.path) {
                 cgImage = await Task.detached(priority: .utility) { MediaInspector.loadImage(at: file) }.value
             } else if let config = wallpaper.shader,
-                      let rendered = try? MetalContext.shared.snapshot(of: config, size: CGSize(width: 960, height: 540), time: 20) {
+                      let rendered = try? MetalContext.shared.snapshot(of: config, size: CGSize(width: 960, height: 540)) {
                 try? MediaInspector.writeJPEG(rendered, to: file, quality: 0.88)
                 cgImage = rendered
             }
@@ -114,7 +124,7 @@ final class ThumbnailCache {
             cgImage = await Task.detached(priority: .utility) {
                 if let stored = MediaInspector.loadImage(at: file) { return stored }
                 // The same moment as the card thumbnail, so the two never disagree.
-                guard let frame = try? await MediaInspector.frame(of: source, maxPixelSize: CGSize(width: pixels, height: pixels), at: 0.08)
+                guard let frame = try? await MediaInspector.frame(of: source, maxPixelSize: CGSize(width: pixels, height: pixels), at: Self.videoFrameFraction)
                 else { return nil }
                 try? MediaInspector.writeJPEG(frame, to: file, quality: 0.9)
                 return frame
@@ -124,7 +134,7 @@ final class ThumbnailCache {
             if FileManager.default.fileExists(atPath: file.path) {
                 cgImage = await Task.detached(priority: .utility) { MediaInspector.loadImage(at: file) }.value
             } else if let config = wallpaper.shader,
-                      let rendered = try? MetalContext.shared.snapshot(of: config, size: CGSize(width: 1920, height: 1080), time: 20) {
+                      let rendered = try? MetalContext.shared.snapshot(of: config, size: CGSize(width: 1920, height: 1080)) {
                 try? MediaInspector.writeJPEG(rendered, to: file, quality: 0.9)
                 cgImage = rendered
             }
@@ -140,6 +150,9 @@ final class ThumbnailCache {
         posters.setObject(artwork, forKey: key)
         return artwork
     }
+
+    /// How far into a video its still is taken: past most fades from black.
+    nonisolated static let videoFrameFraction = 0.08
 
     /// Longest side of a poster: sharp at full width on a 2× display for the largest stage.
     nonisolated private static let posterPixels: CGFloat = 2560
@@ -176,9 +189,9 @@ final class ThumbnailCache {
     /// The main window's backdrop: a blurred, colour-rich echo of the artwork with its overall
     /// brightness normalised. Bright wallpapers are pulled down and dark ones lifted a little, so the
     /// room always takes the artwork's colour while white text keeps well above 7:1 contrast.
-    /// Computed once per wallpaper (a 1×1 average plus one small blur), then cached.
-    func atmosphere(for wallpaper: Wallpaper, library: LibraryStore) async -> NSImage? {
-        let key = cacheKey(for: wallpaper) as NSString
+    /// Computed once per wallpaper (a 1×1 average, one small blur and `BackdropPainter`), then cached.
+    func atmosphere(for wallpaper: Wallpaper, library: LibraryStore, style: BackdropPainter.Style = .plain) async -> NSImage? {
+        let key = "\(cacheKey(for: wallpaper))\(style == .room ? "-room" : "")" as NSString
         if let cached = atmospheres.object(forKey: key) { return cached }
         guard let thumbnail = await thumbnail(for: wallpaper, library: library),
               let cgImage = thumbnail.cgImage(forProposedRect: nil, context: nil, hints: nil)
@@ -208,17 +221,38 @@ final class ThumbnailCache {
             .applyingFilter("CIColorClamp", parameters: [
                 "inputMaxComponents": CIVector(x: ceiling, y: ceiling, z: ceiling, w: 1),
             ])
-        guard let output = ciContext.createCGImage(toned, from: small.extent) else { return nil }
-        let image = NSImage(cgImage: output, size: NSSize(width: output.width, height: output.height))
+        // Enlarged while still in floating point; the second blur rounds off the enlarging.
+        let size = Self.atmosphereSize
+        let fill = max(size.width / small.extent.width, size.height / small.extent.height)
+        let large = toned.clampedToExtent()
+            .transformed(by: CGAffineTransform(translationX: -small.extent.midX, y: -small.extent.midY))
+            .transformed(by: CGAffineTransform(scaleX: fill, y: fill))
+            .transformed(by: CGAffineTransform(translationX: size.width / 2, y: size.height / 2))
+            .applyingGaussianBlur(sigma: fill * 1.5)
+            .cropped(to: CGRect(origin: .zero, size: size))
+        let context = ciContext
+        let output = await Task.detached(priority: .userInitiated) { () -> CGImage? in
+            let width = Int(size.width), height = Int(size.height)
+            var pixels = [Float](repeating: 0, count: width * height * 4)
+            context.render(large, toBitmap: &pixels, rowBytes: width * 16, bounds: CGRect(origin: .zero, size: size),
+                           format: .RGBAf, colorSpace: CGColorSpace(name: CGColorSpace.sRGB))
+            return BackdropPainter.finish(pixels, width: width, height: height, style: style)
+        }.value
+        guard let output else { return nil }
+        let image = NSImage(cgImage: output, size: size)
         atmospheres.setObject(image, forKey: key)
         return image
     }
+
+    /// Large enough that the noise survives being stretched over a big window.
+    private static let atmosphereSize = CGSize(width: 1440, height: 900)
 
     func invalidate(_ wallpaper: Wallpaper) {
         let key = cacheKey(for: wallpaper) as NSString
         thumbnails.removeObject(forKey: key)
         backdrops.removeObject(forKey: key)
         atmospheres.removeObject(forKey: key)
+        atmospheres.removeObject(forKey: "\(key)-room" as NSString)
         posters.removeObject(forKey: key)
         // An optimised (re-encoded) video gets a fresh poster from the new file.
         if wallpaper.kind == .video, !wallpaper.isBuiltin {

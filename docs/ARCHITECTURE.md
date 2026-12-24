@@ -48,7 +48,7 @@ AppModel (@MainActor, 全局状态)
 | `Lumen/Engine/Scene` | Wallpaper Engine 场景渲染器（见下节） |
 | `Lumen/Library` | 资源库、导入（视频、WE 项目、网页）、缩略图、封面队列（`CoverStore`，只为正在看的壁纸逐个渲染）、裁切焦点（`ArtworkPlacement`）、HEVC 转码、播放列表、创作页草稿（`ShaderDraftStore`） |
 | `Lumen/Library/Steam` | SteamCMD 安装与驱动（伪终端）、创意工坊下载队列；`WorkshopCatalog.swift` 免登录浏览创意工坊：公开浏览页按排序、搜索、标签返回结果，并把这一页的结果（标题、预览、大小、标签、订阅/收藏、星级、总页数）以 JSON 嵌在页面里，一次请求即可；解析不到时退回「页面里的条目链接 + `GetPublishedFileDetails`（无需 key）」。`WorkshopBrowser` 是挂在 `AppModel` 上的浏览状态（按页码加载，每页 30 条，最近 24 页缓存，侧边栏选中项）；`WorkshopPreviews` 负责预览图的磁盘缓存（`~/Library/Caches/app.lumen.Lumen/WorkshopPreviews`，上限 300MB）和首帧解码 |
-| `Lumen/UI` | 各页面：Home、Library、Playlists、Studio、Workshop、Detail、Settings、MenuBar |
+| `Lumen/UI` | 各页面：Home、Library、Playlists、Studio、Workshop、Detail、Settings、MenuBar；`Components/ArtworkFlight`（卡片放大成详情页）、`Components/Showcase`（全屏揭幕与空格预览）、`Root/PageKeys`（键盘） |
 | `Lumen/Resources` | `Localizable.xcstrings`（zh-Hans）、资源目录 |
 | `Tools` | 命令行回归工具（不进 app target），见 `docs/TESTING.md` |
 
