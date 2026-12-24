@@ -82,6 +82,8 @@ final class PlayerLayerView: NSView {
     var contentSize: CGSize = .zero { didSet { needsLayout = true } }
     var scaling: VideoScaling = .fill { didSet { needsLayout = true } }
     var framing: WallpaperFraming = .centered { didSet { if framing != oldValue { applyLayout() } } }
+    /// Fills the view around this point instead of placing by `framing`, like the still under a preview.
+    var focus: CGPoint? { didSet { if focus != oldValue { applyLayout() } } }
 
     init(playerLayer: AVPlayerLayer) {
         self.playerLayer = playerLayer
@@ -105,7 +107,12 @@ final class PlayerLayerView: NSView {
     private func applyLayout() {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        if contentSize.width > 0, contentSize.height > 0 {
+        if let focus, contentSize.width > 0, contentSize.height > 0 {
+            let placed = ArtworkPlacement.fill(contentSize, in: bounds.size, focus: focus)
+            playerLayer.videoGravity = .resize
+            // The view's origin is at the bottom left.
+            playerLayer.frame = CGRect(x: placed.minX, y: bounds.height - placed.maxY, width: placed.width, height: placed.height)
+        } else if contentSize.width > 0, contentSize.height > 0 {
             playerLayer.videoGravity = .resize
             playerLayer.frame = framing.rect(for: contentSize, in: bounds, scaling: scaling)
         } else {

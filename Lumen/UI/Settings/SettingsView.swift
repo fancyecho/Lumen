@@ -11,6 +11,9 @@ struct SettingsView: View {
         }
         .frame(width: 580)
         .frame(minHeight: 580)
+        // Lumen is dark everywhere; a white settings window beside it looked like another app.
+        .preferredColorScheme(.dark)
+        .tint(Theme.accent)
     }
 }
 

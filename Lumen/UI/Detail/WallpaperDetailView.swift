@@ -10,13 +10,14 @@ struct WallpaperDetailView: View {
 
     /// The preview spans the content column so its edges line up with the title and panels below.
     /// Its height follows the window (a wide, cinematic crop on short windows; never taller than 16:9),
-    /// which keeps the title and "Set as Wallpaper" above the fold. Sized explicitly because inside a
-    /// vertical ScrollView an aspect-ratio modifier alone lets live renderers stretch unpredictably.
+    /// which keeps the title and "Set as Wallpaper" above the fold. The height is explicit because inside
+    /// a vertical ScrollView an aspect-ratio modifier alone lets live renderers stretch unpredictably; the
+    /// width isn't, because the page is measured with the preview in it: a fixed width kept the page as
+    /// wide as it once was when the window got narrower.
     /// The Position & Zoom panel below always shows the exact on-screen composition.
-    private var heroSize: CGSize {
+    private var heroHeight: CGFloat {
         let width = max(320, min(viewport.width, Theme.Layout.detailMaxWidth) - Theme.Space.page * 2)
-        let height = min(width * 9 / 16, Theme.Layout.detailHeroMaxHeight, max(300, viewport.height * 0.52))
-        return CGSize(width: width, height: height)
+        return min(width * 9 / 16, Theme.Layout.detailHeroMaxHeight, max(300, viewport.height * 0.52))
     }
 
     var body: some View {
@@ -47,9 +48,10 @@ struct WallpaperDetailView: View {
     // MARK: Hero
 
     private func hero(_ wallpaper: Wallpaper) -> some View {
-        let size = heroSize
-        return LiveWallpaperPreview(wallpaper: wallpaper, shaderSettings: ShaderRenderSettings(frameRate: 60, pixelBudget: 1_600_000), rendersLive: true)
-            .frame(width: size.width, height: size.height)
+        LiveWallpaperPreview(wallpaper: wallpaper, shaderSettings: ShaderRenderSettings(frameRate: 60, pixelBudget: 1_600_000), rendersLive: true)
+            .background { ThumbnailView(wallpaper: wallpaper, resolution: .poster, crop: .desktop) }
+            .frame(maxWidth: .infinity)
+            .frame(height: heroHeight)
             .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.xxl, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: Theme.Radius.xxl, style: .continuous)
@@ -63,7 +65,6 @@ struct WallpaperDetailView: View {
                     .allowsHitTesting(false)
             }
             .shadow(color: .black.opacity(0.5), radius: 30, y: 16)
-            .frame(maxWidth: .infinity, alignment: .center)
     }
 
     // MARK: Header
@@ -109,7 +110,11 @@ struct WallpaperDetailView: View {
 
             HStack(spacing: Theme.Space.sm) {
                 HStack(spacing: Theme.Space.xs) {
-                    SetWallpaperButton { target in model.setWallpaper(wallpaper, on: target) }
+                    if isInUse(wallpaper) {
+                        ChromeLabel { Label("In Use", systemImage: "checkmark") }
+                    } else {
+                        SetWallpaperButton { target in model.setWallpaper(wallpaper, on: target) }
+                    }
 
                     Button {
                         model.library.toggleFavorite(wallpaper.id)
@@ -139,24 +144,16 @@ struct WallpaperDetailView: View {
 
                 Spacer(minLength: Theme.Space.sm)
 
-                HStack(spacing: 7) {
-                    if showing.isEmpty {
-                        Image(systemName: "circle.dashed")
-                        Text("Not on any display")
-                    } else {
-                        StatusDot(color: Theme.playing, pulsing: true)
-                        Text("On \(showing.map(\.name).formatted(.list(type: .and)))")
-                    }
-                }
-                .font(Theme.TypeScale.bodyMedium)
-                .foregroundStyle(showing.isEmpty ? Theme.Ink.secondary : Theme.playing)
-                .padding(.horizontal, Theme.Space.sm + 2)
-                .padding(.vertical, 7)
-                .background(Capsule().fill(Theme.Surface.base))
-                .overlay(Capsule().strokeBorder(showing.isEmpty ? Theme.Surface.stroke : Theme.playing.opacity(0.35)))
-                .lineLimit(1)
+                PlacementStatus(showing: showing)
             }
         }
+    }
+
+    /// Already on every display, so setting it again would do nothing. While a playlist rotates
+    /// it isn't settled: setting it then stops the rotation and keeps this one.
+    private func isInUse(_ wallpaper: Wallpaper) -> Bool {
+        let displays = model.engine.displays
+        return !displays.isEmpty && displays.allSatisfy { $0.wallpaperID == wallpaper.id } && model.playlists.active == nil
     }
 
     @ViewBuilder
@@ -245,6 +242,40 @@ struct WallpaperDetailView: View {
         updated.title = trimmed
         model.library.update(updated)
     }
+}
+
+/// Which displays show this wallpaper, and whether it is moving there. Says the same thing as the
+/// Now Playing bar below it: green only while something is really playing.
+private struct PlacementStatus: View {
+    let showing: [WallpaperEngine.Display]
+
+    private var isPlaying: Bool { showing.contains(where: \.isPlaying) }
+
+    var body: some View {
+        HStack(spacing: 7) {
+            if showing.isEmpty {
+                Image(systemName: "circle.dashed")
+                Text("Not on any display")
+            } else if isPlaying {
+                StatusDot(color: Theme.playing, pulsing: true)
+                Text("On \(names)")
+            } else if let reason = showing.lazy.compactMap(\.pauseReason).first {
+                Image(systemName: reason.symbol)
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(reason.savesEnergy ? Theme.saving : Theme.paused)
+                Text(verbatim: "\(names) · \(reason.title)")
+            }
+        }
+        .font(Theme.TypeScale.bodyMedium)
+        .foregroundStyle(isPlaying ? Theme.playing : Theme.Ink.secondary)
+        .padding(.horizontal, Theme.Space.sm + 2)
+        .padding(.vertical, 7)
+        .background(Capsule().fill(Theme.Surface.base))
+        .overlay(Capsule().strokeBorder(isPlaying ? Theme.playing.opacity(0.35) : Theme.Surface.stroke))
+        .lineLimit(1)
+    }
+
+    private var names: String { showing.map(\.name).formatted(.list(type: .and)) }
 }
 
 /// Every fact Lumen knows about a wallpaper, as a calm label/value list.

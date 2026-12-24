@@ -41,6 +41,8 @@ struct StudioEditorView: View {
             }
         }
         .onAppear(perform: load)
+        .onChange(of: edits) { keepDraft() }
+        .onDisappear(perform: mentionDraft)
     }
 
     // MARK: Preview
@@ -121,7 +123,21 @@ struct StudioEditorView: View {
     private func controls(base: Wallpaper, config: ShaderConfig) -> some View {
         VStack(alignment: .leading, spacing: Theme.Space.lg) {
             VStack(alignment: .leading, spacing: Theme.Space.xs) {
-                Eyebrow(text: base.isBuiltin ? "Preset" : "Your shader")
+                HStack(spacing: Theme.Space.xs) {
+                    Eyebrow(text: base.isBuiltin ? "Preset" : "Your shader")
+                    Spacer(minLength: Theme.Space.xs)
+                    if isEdited(base) {
+                        Text("Edited")
+                            .font(Theme.TypeScale.label)
+                            .foregroundStyle(Theme.Ink.secondary)
+                        Button("Revert") { revert(to: base) }
+                            .buttonStyle(.lumenSecondary)
+                            .controlSize(.small)
+                            .help("Discard your unsaved changes")
+                    }
+                }
+                // The button's height, always, so the panels below don't move when it appears.
+                .frame(height: 24)
                 TextField("Name", text: $title)
                     .textFieldStyle(.plain)
                     .font(Theme.TypeScale.artworkTitle)
@@ -170,7 +186,9 @@ struct StudioEditorView: View {
                     .controlSize(.large)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 HStack(spacing: Theme.Space.xs) {
-                    Button { save(base: base) } label: {
+                    Button {
+                        if let saved = save(base: base), base.isBuiltin { showCopy(saved) }
+                    } label: {
                         if base.isBuiltin {
                             Label("Save Copy", systemImage: "square.and.arrow.down")
                         } else {
@@ -261,10 +279,58 @@ struct StudioEditorView: View {
 
     private func load() {
         guard config == nil, let base = model.library.wallpaper(id: wallpaperID), let shader = base.shader else { return }
-        config = shader
-        title = base.title
-        source = shader.resolvedSource ?? ""
+        if let draft = model.drafts.draft(for: wallpaperID) {
+            config = draft.config
+            title = draft.title
+            source = draft.source
+        } else {
+            show(base)
+        }
         showsCode = !base.isBuiltin && shader.presetKey == nil
+    }
+
+    private func show(_ base: Wallpaper) {
+        config = base.shader
+        title = base.title
+        source = base.shader?.resolvedSource ?? ""
+    }
+
+    // MARK: Drafts
+
+    /// Everything on the page that can be edited, as it stands.
+    private var edits: ShaderDraft? {
+        config.map { ShaderDraft(title: title, config: $0, source: source) }
+    }
+
+    private func isEdited(_ base: Wallpaper) -> Bool {
+        guard let shader = base.shader, let edits else { return false }
+        return edits != ShaderDraft(title: base.title, config: shader, source: shader.resolvedSource ?? "")
+    }
+
+    /// Nothing typed here is lost by leaving: unsaved edits wait as a draft for the next visit.
+    private func keepDraft() {
+        guard let base = model.library.wallpaper(id: wallpaperID), let edits else { return }
+        if isEdited(base) {
+            model.drafts.keep(edits, for: wallpaperID)
+        } else {
+            model.drafts.discard(wallpaperID)
+        }
+    }
+
+    private func mentionDraft() {
+        guard let base = model.library.wallpaper(id: wallpaperID), model.drafts.draft(for: wallpaperID) != nil else { return }
+        model.showToast(String(localized: "Your edits to “\(base.title)” are kept as a draft"), symbol: "pencil.line")
+    }
+
+    private func revert(to base: Wallpaper) {
+        withAnimation(.smooth) { show(base) }
+        compileError = nil
+    }
+
+    /// Edits to a preset live on in the saved copy, so the editor moves over to it.
+    private func showCopy(_ copy: Wallpaper) {
+        model.router.back()
+        model.router.open(.studio(copy.id))
     }
 
     private func runCode() {
@@ -309,6 +375,7 @@ struct StudioEditorView: View {
                 title: name == base.title ? "\(base.title) Remix" : name,
                 config: config, category: base.category
             )
+            model.drafts.discard(base.id)
             model.showToast(String(localized: "Saved “\(copy.title)” to your library"), symbol: "square.and.arrow.down.fill")
             return copy
         }
@@ -316,6 +383,9 @@ struct StudioEditorView: View {
         updated.title = name
         updated.shader = config
         model.library.update(updated)
+        title = name
+        // Code that hasn't been run isn't part of the saved shader yet, so it stays a draft.
+        keepDraft()
         model.engine.reload(wallpaperID: updated.id)
         model.showToast(String(localized: "Saved “\(updated.title)”"), symbol: "checkmark.circle.fill")
         return updated
@@ -327,7 +397,7 @@ struct StudioEditorView: View {
             model.setWallpaper(base, on: target)
         } else if let saved = save(base: base) {
             model.setWallpaper(saved, on: target)
-            if base.isBuiltin { model.router.back() ; model.router.open(.studio(saved.id)) }
+            if base.isBuiltin { showCopy(saved) }
         }
     }
 }

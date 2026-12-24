@@ -44,6 +44,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         AppModel.shared.importFiles(urls)
     }
 
+    /// Opening Lumen again (Dock, Finder, Launchpad, Spotlight) brings its window back.
+    ///
+    /// The system only does this for apps without visible windows, and the desktop wallpaper is
+    /// a window too: with a wallpaper set, opening Lumen a second time did nothing at all.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        guard MainWindow.window?.isVisible != true else { return true }
+        return !MainWindow.show()
+    }
+
     /// Wallpapers keep playing after the window closes; the menu bar item stays.
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 

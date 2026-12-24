@@ -75,6 +75,7 @@ targets:
       - path: Lumen/Engine/Scene/SceneAssetsLocator.swift
       - path: Lumen/Engine/Scene/TexDecoder.swift
       - path: Lumen/Engine/Scene/Shaders/WEShaderPreprocessor.swift
+      - path: Lumen/Library/ArtworkPlacement.swift
       - path: Lumen/Library/WallpaperEngineProject.swift
       - path: Lumen/Library/Steam/SteamCMD.swift
       - path: Lumen/Library/Steam/Native

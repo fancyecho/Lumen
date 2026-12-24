@@ -7,6 +7,10 @@ struct Toast: Identifiable, Equatable {
     let id = UUID()
     let message: String
     let symbol: String
+    /// Takes back what the toast reports. Such a toast stays up longer.
+    var undo: (@MainActor () -> Void)?
+
+    static func == (a: Toast, b: Toast) -> Bool { a.id == b.id }
 }
 
 /// Composition root: owns every store and exposes the user-facing actions.
@@ -22,6 +26,8 @@ final class AppModel {
     let engine: WallpaperEngine
     let playlists: PlaylistStore
     let lockScreen: LockScreenManager
+    let covers: CoverStore
+    let drafts = ShaderDraftStore()
     let workshop = WorkshopLibrary()
     let steam: SteamWorkshop
     /// Steam Workshop browsing state; lives here so results survive switching tabs.
@@ -44,6 +50,7 @@ final class AppModel {
         playlists = PlaylistStore(library: library)
         lockScreen = LockScreenManager(settings: settings, library: library, engine: engine)
         steam = SteamWorkshop(library: library)
+        covers = CoverStore(library: library, settings: settings, system: system)
         playlists.applyHandler = { [weak self] wallpaper in
             self?.engine.apply(wallpaper, to: .allDisplays, animated: true)
             self?.lockScreen.wallpaperDidChange()
@@ -55,6 +62,7 @@ final class AppModel {
         started = true
         AppPaths.prepare()
         library.load()
+        drafts.load(for: Set(library.all.map(\.id)))
         system.start()
         engine.start()
         adoptSceneAssets()
@@ -121,22 +129,55 @@ final class AppModel {
     #endif
 
     func shutdown() {
+        drafts.flush()
         engine.shutdown()
     }
 
     // MARK: Actions
 
     func setWallpaper(_ wallpaper: Wallpaper, on target: DisplayTarget) {
+        let undo = desktopUndo()
+        let stopped = playlists.active
         playlists.stop()
         engine.apply(wallpaper, to: target)
         lockScreen.wallpaperDidChange()
-        showToast(String(localized: "“\(wallpaper.title)” is on \(label(for: target))"), symbol: "checkmark.circle.fill")
+        var message = String(localized: "“\(wallpaper.title)” is on \(label(for: target))")
+        if let stopped { message += String(localized: " · “\(stopped.name)” stopped") }
+        showToast(message, symbol: "checkmark.circle.fill", undo: undo)
     }
 
     func clearWallpaper(on target: DisplayTarget) {
+        let undo = desktopUndo()
         playlists.stop()
         engine.clear(target)
         lockScreen.wallpaperDidChange()
+        showToast(String(localized: "Showing the system wallpaper"), symbol: "display", undo: undo)
+    }
+
+    /// Shows a random other wallpaper. A running rotation keeps running: the pick comes from its
+    /// own wallpapers. Otherwise it's any other one from the library.
+    func surpriseMe(on display: WallpaperEngine.Display?) {
+        let undo = desktopUndo()
+        if playlists.surprise() {
+            guard let shown = playlists.currentID.flatMap({ library.wallpaper(id: $0) }) else { return }
+            showToast(String(localized: "“\(shown.title)” is on \(label(for: .allDisplays))"), symbol: "shuffle", undo: undo)
+            return
+        }
+        guard let pick = library.all.filter({ $0.id != display?.wallpaperID }).randomElement() else { return }
+        let target: DisplayTarget = engine.displays.count > 1 ? (display.map { .display($0.id) } ?? .allDisplays) : .allDisplays
+        setWallpaper(pick, on: target)
+    }
+
+    /// Puts the desktop back the way it is now, including a rotation that is about to stop.
+    private func desktopUndo() -> @MainActor () -> Void {
+        let assignments = engine.currentAssignments, session = playlists.session
+        return { [weak self] in
+            guard let self else { return }
+            self.playlists.stop()
+            self.engine.restore(assignments)
+            if let session { self.playlists.resume(session) }
+            self.lockScreen.wallpaperDidChange()
+        }
     }
 
     /// Moves/zooms a wallpaper everywhere it's shown, live.
@@ -207,18 +248,40 @@ final class AppModel {
         }
     }
 
+    /// Moves a wallpaper to the Trash.
     func delete(_ wallpaper: Wallpaper) {
         guard !wallpaper.isBuiltin else { return }
+        let restoreDesktop = engine.displays(showing: wallpaper.id).isEmpty ? nil : desktopUndo()
+        let memberships = playlists.memberships(of: wallpaper.id)
+        let deleted: LibraryStore.Deleted
+        do {
+            deleted = try library.delete(wallpaper.id)
+        } catch {
+            showToast(String(localized: "Couldn't move “\(wallpaper.title)” to the Trash. \(error.localizedDescription)"), symbol: "exclamationmark.triangle.fill")
+            return
+        }
         engine.forget(wallpaperID: wallpaper.id)
         playlists.removeWallpaper(wallpaper.id)
         ThumbnailCache.shared.invalidate(wallpaper)
-        library.delete(wallpaper.id)
-        if wallpaper.kind == .web {
-            // Each web wallpaper had its own cookies and storage; remove them with it.
-            WKWebsiteDataStore.remove(forIdentifier: wallpaper.id) { _ in }
-        }
         if router.route == .wallpaper(wallpaper.id) || router.route == .studio(wallpaper.id) { router.back() }
-        showToast(String(localized: "Deleted “\(wallpaper.title)”"), symbol: "trash.fill")
+        showToast(String(localized: "Moved “\(wallpaper.title)” to the Trash"), symbol: "trash.fill") { [weak self] in
+            guard let self else { return }
+            do {
+                try self.library.restore(deleted)
+                self.playlists.restore(wallpaper.id, to: memberships)
+                restoreDesktop?()
+            } catch {
+                self.showToast(error.localizedDescription, symbol: "exclamationmark.triangle.fill")
+            }
+        }
+        if wallpaper.kind == .web {
+            // Each web wallpaper had its own cookies and storage; they go too, once undo is over.
+            Task { [weak self] in
+                try? await Task.sleep(for: .seconds(Self.undoSeconds + 2))
+                guard self?.library.wallpaper(id: wallpaper.id) == nil else { return }
+                try? await WKWebsiteDataStore.remove(forIdentifier: wallpaper.id)
+            }
+        }
     }
 
     func optimize(_ wallpaper: Wallpaper) {
@@ -274,14 +337,25 @@ final class AppModel {
         }
     }
 
-    func showToast(_ message: String, symbol: String) {
-        let toast = Toast(message: message, symbol: symbol)
+    /// Long enough to notice the wrong wallpaper went on, or away, and reach for the button.
+    private static let undoSeconds = 8.0
+
+    func showToast(_ message: String, symbol: String, undo: (@MainActor () -> Void)? = nil) {
+        let toast = Toast(message: message, symbol: symbol, undo: undo)
         withAnimation(.snappy) { self.toast = toast }
         Task { @MainActor in
-            try? await Task.sleep(for: .seconds(2.8))
-            if self.toast?.id == toast.id {
-                withAnimation(.smooth) { self.toast = nil }
-            }
+            try? await Task.sleep(for: .seconds(undo == nil ? 2.8 : Self.undoSeconds))
+            dismiss(toast)
         }
+    }
+
+    func undo(_ toast: Toast) {
+        dismiss(toast)
+        toast.undo?()
+    }
+
+    private func dismiss(_ toast: Toast) {
+        guard self.toast == toast else { return }
+        withAnimation(.smooth) { self.toast = nil }
     }
 }

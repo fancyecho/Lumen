@@ -520,8 +520,9 @@ struct StatusDot: View {
     @State private var pulse = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.appearsActive) private var appearsActive
+    @Environment(\.isPageCovered) private var isPageCovered
 
-    private var shouldPulse: Bool { pulsing && !reduceMotion && appearsActive }
+    private var shouldPulse: Bool { pulsing && !reduceMotion && appearsActive && !isPageCovered }
 
     var body: some View {
         Circle()

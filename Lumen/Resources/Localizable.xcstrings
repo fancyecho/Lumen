@@ -1668,16 +1668,6 @@
         }
       }
     },
-    "Delete": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "删除"
-          }
-        }
-      }
-    },
     "Delete “%@”?": {
       "localizations": {
         "zh-Hans": {
@@ -1714,16 +1704,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "删除…"
-          }
-        }
-      }
-    },
-    "Deleted “%@”": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已删除「%@」"
           }
         }
       }
@@ -2464,16 +2444,6 @@
         }
       }
     },
-    "Lumen's copy of this wallpaper is removed. The original file you imported is not touched.": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "只会删除 Lumen 里的副本，你最初导入的原文件不受影响。"
-          }
-        }
-      }
-    },
     "Mac is asleep": {
       "localizations": {
         "zh-Hans": {
@@ -2923,7 +2893,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "正在 %@ 上播放"
+            "value": "正在「%@」上播放"
           }
         }
       }
@@ -6182,6 +6152,106 @@
           "stringUnit": {
             "state": "translated",
             "value": "SteamCMD 无法下载 Wallpaper Engine 的文件。"
+          }
+        }
+      }
+    },
+    " · “%@” stopped": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": " · 已停止「%@」"
+          }
+        }
+      }
+    },
+    "Undo": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "撤销"
+          }
+        }
+      }
+    },
+    "Move to Trash": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "移到废纸篓"
+          }
+        }
+      }
+    },
+    "Lumen's copy goes to the Trash. To get it back later, drag it from there into Lumen.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lumen 里的副本会移到废纸篓。以后想找回，把它从废纸篓拖进 Lumen 就行。"
+          }
+        }
+      }
+    },
+    "Moved “%@” to the Trash": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已将「%@」移到废纸篓"
+          }
+        }
+      }
+    },
+    "Couldn't move “%@” to the Trash. %@": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法将「%@」移到废纸篓。%@"
+          }
+        }
+      }
+    },
+    "Edited": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已修改"
+          }
+        }
+      }
+    },
+    "Revert": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "还原"
+          }
+        }
+      }
+    },
+    "Discard your unsaved changes": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "放弃未保存的修改"
+          }
+        }
+      }
+    },
+    "Your edits to “%@” are kept as a draft": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "对「%@」的修改已存为草稿"
           }
         }
       }

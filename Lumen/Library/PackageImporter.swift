@@ -12,6 +12,8 @@ enum PackageImporter {
         case webFolder(URL, entry: String)
         /// The project folder of a wallpaper whose renderer is built into Lumen.
         case native(URL, NativeWallpaper)
+        /// A wallpaper deleted from Lumen, taken back out of the Trash.
+        case deleted(URL, Wallpaper)
         case unsupported(String)
     }
 
@@ -36,6 +38,7 @@ enum PackageImporter {
             return .unsupported(String(localized: "The file is missing."))
         }
         if isDirectory.boolValue {
+            if let record = LibraryStore.record(in: url) { return .deleted(url, record) }
             if let native = NativeWallpaper.detect(folder: url) { return .native(url, native) }
             if WEProject.isProjectFolder(url) { return .project(url) }
             for entry in ["index.html", "index.htm"] where FileManager.default.fileExists(atPath: url.appending(path: entry).path) {
@@ -228,14 +231,14 @@ enum PackageImporter {
         return total
     }
 
-    /// Pixel size of an image's longest side without decoding it (0 when unreadable).
-    static func longestSide(of image: URL) -> Int {
+    /// Pixel size of an image without decoding it (zero when unreadable).
+    static func pixelSize(of image: URL) -> CGSize {
         guard let source = CGImageSourceCreateWithURL(image as CFURL, nil),
               let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
-        else { return 0 }
+        else { return .zero }
         let width = properties[kCGImagePropertyPixelWidth] as? Int ?? 0
         let height = properties[kCGImagePropertyPixelHeight] as? Int ?? 0
-        return max(width, height)
+        return CGSize(width: width, height: height)
     }
 
     /// First frame of a preview (JPEG, PNG or GIF), scaled for the grid.

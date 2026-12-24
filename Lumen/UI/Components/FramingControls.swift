@@ -45,6 +45,7 @@ struct FramingControls: View {
     private func displayMock(_ framing: WallpaperFraming) -> some View {
         VStack(spacing: 0) {
             FramedWallpaperPreview(wallpaper: wallpaper, framing: framing, scaling: model.settings.videoScaling)
+                .background { ThumbnailView(wallpaper: wallpaper, crop: .desktop) }
                 .aspectRatio(displayAspect, contentMode: .fit)
                 .overlay {
                     if isAdjusting {
@@ -242,7 +243,8 @@ private struct ThirdsGrid: Shape {
     }
 }
 
-/// Live preview that places the wallpaper exactly as the desktop does.
+/// Live preview that places the wallpaper exactly as the desktop does. Transparent until its first
+/// frame, so put a `ThumbnailView` behind it.
 struct FramedWallpaperPreview: NSViewRepresentable {
     @Environment(AppModel.self) private var model
     let wallpaper: Wallpaper
@@ -254,7 +256,7 @@ struct FramedWallpaperPreview: NSViewRepresentable {
     func makeNSView(context: Context) -> NSView {
         let container = NSView()
         container.wantsLayer = true
-        container.layer?.backgroundColor = NSColor.black.cgColor
+        container.alphaValue = 0
         context.coordinator.build(wallpaper, url: model.library.playbackURL(for: wallpaper), framing: framing, scaling: scaling, in: container)
         return container
     }
@@ -274,6 +276,7 @@ struct FramedWallpaperPreview: NSViewRepresentable {
         private var looper: AVPlayerLooper?
         private var shader: ShaderRenderer?
         private var scene: WallpaperRenderer?
+        private var readyObservation: NSKeyValueObservation?
 
         func build(_ wallpaper: Wallpaper, url: URL?, framing: WallpaperFraming, scaling: VideoScaling, in container: NSView) {
             let content: NSView
@@ -288,6 +291,10 @@ struct FramedWallpaperPreview: NSViewRepresentable {
                 view.contentSize = CGSize(width: video.width, height: video.height)
                 view.scaling = scaling
                 view.framing = framing
+                readyObservation = view.playerLayer.observe(\.isReadyForDisplay, options: [.initial, .new]) { [weak container] layer, _ in
+                    guard layer.isReadyForDisplay else { return }
+                    Task { @MainActor in container?.fadeInPreview() }
+                }
                 player.play()
                 self.player = player
                 playerView = view
@@ -296,12 +303,14 @@ struct FramedWallpaperPreview: NSViewRepresentable {
                 guard let config = wallpaper.shader,
                       let renderer = try? ShaderRenderer(config: config, settings: .preview, framing: framing)
                 else { return }
+                renderer.whenReady { [weak container] in container?.fadeInPreview() }
                 renderer.setActive(true)
                 shader = renderer
                 content = renderer.view
             case .scene:
                 // Display mock is at most ~300 pt wide, so 400k px is well past 2× without full-preview targets.
                 guard let renderer = AppModel.shared.engine.makePreviewRenderer(for: wallpaper, framing: framing, pixelBudget: 400_000) else { return }
+                renderer.whenReady { [weak container] in container?.fadeInPreview() }
                 renderer.setActive(true)
                 scene = renderer
                 content = renderer.view
@@ -321,6 +330,7 @@ struct FramedWallpaperPreview: NSViewRepresentable {
         }
 
         func tearDown() {
+            readyObservation = nil
             player?.pause()
             looper?.disableLooping()
             looper = nil

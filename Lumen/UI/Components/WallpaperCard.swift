@@ -4,6 +4,7 @@ import SwiftUI
 struct WallpaperCard: View {
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.isPageCovered) private var isPageCovered
     let wallpaper: Wallpaper
     var showsCaption = true
 
@@ -25,10 +26,9 @@ struct WallpaperCard: View {
         .contentShape(Rectangle())
         .onTapGesture(perform: open)
         .onHover(perform: setHovering)
-        .onDisappear {
-            hoverTask?.cancel()
-            previewing = false
-        }
+        .onDisappear(perform: endHover)
+        // Clicking a card opens a page over it, and the pointer never "leaves".
+        .onChange(of: isPageCovered) { _, covered in if covered { endHover() } }
         .contextMenu { WallpaperMenuItems(wallpaper: wallpaper) }
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isButton)
@@ -136,6 +136,12 @@ struct WallpaperCard: View {
         }
     }
 
+    private func endHover() {
+        hoverTask?.cancel()
+        hovering = false
+        previewing = false
+    }
+
     private func setHovering(_ isHovering: Bool) {
         hovering = isHovering
         hoverTask?.cancel()
@@ -215,15 +221,5 @@ struct SetWallpaperButton: View {
                 .help("Choose display")
             }
         }
-    }
-}
-
-extension AppModel {
-    /// Puts a random other wallpaper on one display (or everywhere, when there's only one display).
-    func surpriseMe(on display: WallpaperEngine.Display?) {
-        let pool = library.all.filter { $0.id != display?.wallpaperID }
-        guard let pick = pool.randomElement() else { return }
-        let target: DisplayTarget = engine.displays.count > 1 ? (display.map { .display($0.id) } ?? .allDisplays) : .allDisplays
-        setWallpaper(pick, on: target)
     }
 }

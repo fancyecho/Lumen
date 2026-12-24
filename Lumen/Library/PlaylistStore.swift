@@ -77,6 +77,22 @@ final class PlaylistStore {
         if activeID != nil { buildOrder() }
     }
 
+    /// Where a wallpaper sits in each playlist, to put it back after an undone delete.
+    func memberships(of wallpaperID: UUID) -> [UUID: Int] {
+        Dictionary(uniqueKeysWithValues: playlists.compactMap { playlist in
+            playlist.wallpaperIDs.firstIndex(of: wallpaperID).map { (playlist.id, $0) }
+        })
+    }
+
+    func restore(_ wallpaperID: UUID, to memberships: [UUID: Int]) {
+        for index in playlists.indices {
+            guard let place = memberships[playlists[index].id], !playlists[index].wallpaperIDs.contains(wallpaperID) else { continue }
+            playlists[index].wallpaperIDs.insert(wallpaperID, at: min(place, playlists[index].wallpaperIDs.count))
+        }
+        save()
+        if activeID != nil { buildOrder() }
+    }
+
     // MARK: Playback
 
     func play(_ id: UUID) {
@@ -96,6 +112,35 @@ final class PlaylistStore {
         timer?.invalidate()
         timer = nil
         nextChange = nil
+    }
+
+    /// A running rotation, so an undo can pick it up where it was.
+    struct Session {
+        fileprivate let id: UUID
+        fileprivate let order: [UUID]
+        fileprivate let position: Int
+    }
+
+    var session: Session? { activeID.map { Session(id: $0, order: order, position: position) } }
+
+    /// Continues a stopped rotation without changing what is on screen.
+    func resume(_ session: Session) {
+        guard playlist(id: session.id) != nil else { return }
+        activeID = session.id
+        UserDefaults.standard.set(session.id.uuidString, forKey: Self.activeKey)
+        order = session.order.filter { library.wallpaper(id: $0) != nil }
+        position = min(session.position, max(order.count - 1, 0))
+        schedule()
+    }
+
+    /// Jumps to a random other wallpaper of the active rotation, which carries on from there.
+    /// `false` without a rotation that has another one to offer.
+    func surprise() -> Bool {
+        guard activeID != nil, let pick = order.indices.filter({ $0 != position }).randomElement() else { return false }
+        position = pick
+        applyCurrent()
+        schedule()
+        return true
     }
 
     func next() { step(by: 1) }

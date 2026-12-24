@@ -17,12 +17,27 @@ struct RootView: View {
         ZStack {
             AmbientBackdrop(focus: isWindowOpen ? focusedWallpaper : nil)
             if isWindowOpen {
-                page
-                    .id(pageID)
-                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: 6)))
-                    // The room runs up behind the toolbar; the system edge effect would draw a solid band
-                    // across it (at rest too, on macOS 27).
-                    .scrollEdgeEffectHidden(true, for: .top)
+                Group {
+                    // The tab's page stays alive under a detail page: rebuilding it on the way back
+                    // threw away the scroll position, the filters and the sort order.
+                    let isCovered = model.router.route != nil
+                    tabPage
+                        .id(model.router.tab)
+                        .environment(\.isPageCovered, isCovered)
+                        .opacity(isCovered ? 0 : 1)
+                        .allowsHitTesting(!isCovered)
+                        .disabled(isCovered)
+                        .accessibilityHidden(isCovered)
+                        .transition(pageTransition)
+                    if let route = model.router.route {
+                        detailPage(route)
+                            .id(route)
+                            .transition(pageTransition)
+                    }
+                }
+                // The room runs up behind the toolbar; the system edge effect would draw a solid band
+                // across it (at rest too, on macOS 27).
+                .scrollEdgeEffectHidden(true, for: .top)
             }
         }
         .animation(reduceMotion ? nil : Theme.Motion.smooth, value: pageID)
@@ -78,12 +93,12 @@ struct RootView: View {
             ),
             titleVisibility: .visible
         ) {
-            Button("Delete", role: .destructive) {
+            Button("Move to Trash", role: .destructive) {
                 if let wallpaper = model.pendingDeletion { model.delete(wallpaper) }
                 model.pendingDeletion = nil
             }
         } message: {
-            Text("Lumen's copy of this wallpaper is removed. The original file you imported is not touched.")
+            Text("Lumen's copy goes to the Trash. To get it back later, drag it from there into Lumen.")
         }
         .frame(minWidth: Theme.Layout.minWindowWidth, minHeight: Theme.Layout.minWindowHeight)
         .preferredColorScheme(.dark)
@@ -98,20 +113,27 @@ struct RootView: View {
     }
 
     @ViewBuilder
-    private var page: some View {
-        switch model.router.route {
+    private var tabPage: some View {
+        switch model.router.tab {
+        case .home: HomeView()
+        case .library: LibraryView()
+        case .workshop: WorkshopView()
+        case .studio: StudioView()
+        case .playlists: PlaylistsView()
+        }
+    }
+
+    @ViewBuilder
+    private func detailPage(_ route: Route) -> some View {
+        switch route {
         case .wallpaper(let id): WallpaperDetailView(wallpaperID: id)
         case .studio(let id): StudioEditorView(wallpaperID: id)
         case .playlist(let id): PlaylistEditorView(playlistID: id)
-        case nil:
-            switch model.router.tab {
-            case .home: HomeView()
-            case .library: LibraryView()
-            case .workshop: WorkshopView()
-            case .studio: StudioView()
-            case .playlists: PlaylistsView()
-            }
         }
+    }
+
+    private var pageTransition: AnyTransition {
+        reduceMotion ? .opacity : .opacity.combined(with: .offset(y: 6))
     }
 
     private var pageID: String {
@@ -336,10 +358,17 @@ struct RootView: View {
         // Single-instance `Window` stays alive in SwiftUI after closing; unmount pages so live
         // preview renderers, decoders and animations are torn down instead of running in the background.
         isWindowOpen = false
+        model.covers.cancelPending()
         if model.settings.dockIconMode == .whileWindowOpen {
             NSApp.setActivationPolicy(.accessory)
         }
     }
+}
+
+extension EnvironmentValues {
+    /// A tab page kept alive, invisibly, under an open detail page. Anything that moves or decodes
+    /// must stop while this is set.
+    @Entry var isPageCovered = false
 }
 
 #if DEBUG
@@ -489,13 +518,33 @@ struct ToastOverlay: View {
                     .font(Theme.TypeScale.bodyMedium)
                     .foregroundStyle(Theme.Ink.primary)
                     .lineLimit(2)
+                if toast.undo != nil {
+                    Button("Undo") { model.undo(toast) }
+                        .buttonStyle(ToastButtonStyle())
+                        .padding(.leading, Theme.Space.xxs)
+                }
             }
-            .padding(.horizontal, Theme.Space.md)
-            .padding(.vertical, Theme.Space.sm - 2)
+            .padding(.leading, Theme.Space.md)
+            .padding(.trailing, toast.undo == nil ? Theme.Space.md : 6)
+            .frame(minHeight: 36)
+            .padding(.vertical, 2)
             .glassEffect(.regular, in: .capsule)
             .transition(.move(edge: .top).combined(with: .opacity))
             .id(toast.id)
         }
+    }
+}
+
+/// A solid capsule, since the toast around it is glass already.
+private struct ToastButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 12, weight: .semibold))
+            .foregroundStyle(Theme.Ink.primary)
+            .padding(.horizontal, Theme.Space.sm)
+            .frame(height: 28)
+            .background(Capsule().fill(configuration.isPressed ? Theme.Surface.strokeHover : Theme.Surface.pressed))
+            .contentShape(Capsule())
     }
 }
 

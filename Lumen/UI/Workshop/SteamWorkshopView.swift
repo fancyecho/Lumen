@@ -415,6 +415,7 @@ private struct WorkshopFiltersMenu: View {
 private struct SteamWorkshopCard: View {
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.isPageCovered) private var isPageCovered
     let item: WorkshopListing
     var isSelected = false
     let open: () -> Void
@@ -485,10 +486,8 @@ private struct SteamWorkshopCard: View {
         .contentShape(Rectangle())
         .onTapGesture(perform: open)
         .onHover(perform: setHovering)
-        .onDisappear {
-            hoverTask?.cancel()
-            animating = false
-        }
+        .onDisappear(perform: endHover)
+        .onChange(of: isPageCovered) { _, covered in if covered { endHover() } }
         .animation(reduceMotion ? nil : Theme.Motion.snappy, value: hovering)
         .animation(reduceMotion ? nil : Theme.Motion.smooth, value: animating)
         .task(id: item.previewURL) {
@@ -499,6 +498,12 @@ private struct SteamWorkshopCard: View {
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
         .accessibilityAction { open() }
+    }
+
+    private func endHover() {
+        hoverTask?.cancel()
+        hovering = false
+        animating = false
     }
 
     private func setHovering(_ isHovering: Bool) {

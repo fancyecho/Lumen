@@ -14,6 +14,19 @@ enum MainWindow {
         NSApp.windows.first { $0.identifier?.rawValue == SceneID.main }
     }
 
+    /// SwiftUI only hands out window opening through a view's environment. The menu bar icon is
+    /// the one view that exists for the app's whole life, so it leaves its action here for code
+    /// that has no environment, such as the app delegate.
+    static var openWindow: OpenWindowAction?
+
+    /// Opens the window from outside SwiftUI. `false` when the menu bar icon hasn't appeared yet.
+    @discardableResult
+    static func show() -> Bool {
+        guard let openWindow else { return false }
+        show(using: openWindow)
+        return true
+    }
+
     static func show(using openWindow: OpenWindowAction) {
         // An accessory app that turns regular only after the window appears loses the
         // activation it asked for, so switch first. `windowAppeared` would do it anyway.

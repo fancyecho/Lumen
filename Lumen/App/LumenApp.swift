@@ -24,9 +24,7 @@ struct LumenApp: App {
             MenuBarPanel()
                 .environment(model)
         } label: {
-            // Template glyphs drawn by Tools/make-icon.py to match the app icon: filled while playing.
-            Image(model.engine.isAnyPlaying ? "MenuBarIconPlaying" : "MenuBarIcon")
-                .accessibilityLabel(Text(verbatim: "Lumen"))
+            MenuBarIcon(model: model)
         }
         .menuBarExtraStyle(.window)
 
@@ -40,6 +38,18 @@ struct LumenApp: App {
         .defaultLaunchBehavior(.suppressed)
         .restorationBehavior(.disabled)
         #endif
+    }
+}
+
+private struct MenuBarIcon: View {
+    @Environment(\.openWindow) private var openWindow
+    let model: AppModel
+
+    var body: some View {
+        // Template glyphs drawn by Tools/make-icon.py to match the app icon: filled while playing.
+        Image(model.engine.isAnyPlaying ? "MenuBarIconPlaying" : "MenuBarIcon")
+            .accessibilityLabel(Text(verbatim: "Lumen"))
+            .onAppear { MainWindow.openWindow = openWindow }
     }
 }
 

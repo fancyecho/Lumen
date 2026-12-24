@@ -48,6 +48,7 @@ struct HomeView: View {
 private struct HomeStage: View {
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.isPageCovered) private var isPageCovered
     @State private var focusedDisplayID: String?
     @State private var hovering = false
     @State private var previewing = false
@@ -75,10 +76,8 @@ private struct HomeStage: View {
                 .frame(minWidth: 340, idealWidth: 380, maxWidth: 420, alignment: .leading)
             Spacer(minLength: 0)
         }
-        .onDisappear {
-            hoverTask?.cancel()
-            previewing = false
-        }
+        .onDisappear(perform: endHover)
+        .onChange(of: isPageCovered) { _, covered in if covered { endHover() } }
     }
 
     // MARK: Artwork
@@ -86,7 +85,7 @@ private struct HomeStage: View {
     private var artwork: some View {
         ZStack {
             if let wallpaper {
-                ThumbnailView(wallpaper: wallpaper, resolution: .poster)
+                ThumbnailView(wallpaper: wallpaper, resolution: .poster, crop: .desktop)
                 if previewing {
                     LiveWallpaperPreview(wallpaper: wallpaper)
                         .transition(.opacity)
@@ -284,6 +283,12 @@ private struct HomeStage: View {
         } else {
             model.router.show(.library)
         }
+    }
+
+    private func endHover() {
+        hoverTask?.cancel()
+        hovering = false
+        previewing = false
     }
 
     private func setHovering(_ isHovering: Bool) {
