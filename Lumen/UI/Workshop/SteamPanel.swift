@@ -276,7 +276,7 @@ struct SteamSignInCode: View {
                 .resizable()
                 .scaledToFit()
                 .frame(width: 124, height: 124)
-                .padding(Theme.Space.sm - 2)
+                .padding(Theme.Space.snug)
                 .background(.white, in: RoundedRectangle(cornerRadius: Theme.Radius.sm, style: .continuous))
                 .accessibilityLabel(Text("Steam sign-in QR code"))
         }
@@ -288,7 +288,7 @@ private struct DownloadRow: View {
     let open: (UUID) -> Void
 
     var body: some View {
-        HStack(spacing: Theme.Space.sm - 2) {
+        HStack(spacing: Theme.Space.snug) {
             AsyncImage(url: download.previewURL) { image in
                 image.resizable().aspectRatio(contentMode: .fill)
             } placeholder: {
@@ -313,7 +313,7 @@ private struct DownloadRow: View {
                     .controlSize(.small)
             }
         }
-        .padding(Theme.Space.xs + 2)
+        .padding(Theme.Space.snug)
         .lumenSurface(radius: Theme.Radius.sm)
     }
 
@@ -386,7 +386,7 @@ struct SteamWorkshopBrowser: View {
                     .buttonStyle(.lumenSecondary)
             }
             .padding(.horizontal, Theme.Space.md)
-            .padding(.vertical, Theme.Space.sm - 2)
+            .padding(.vertical, Theme.Space.snug)
             .background(Theme.Surface.canvas)
             SteamWebView(url: URL(string: "https://steamcommunity.com/app/431960/workshop/")!, navigator: navigator) { url in
                 currentURL = url

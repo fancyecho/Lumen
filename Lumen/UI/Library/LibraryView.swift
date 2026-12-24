@@ -49,9 +49,51 @@ struct LibraryView: View {
     @State private var sort: LibrarySort = .recent
     /// A per-window viewing preference, not an app setting, so it lives beside the view.
     @AppStorage("libraryLayout") private var layout: LibraryLayout = .grid
+    @State private var selection = GridSelection()
+    @State private var gridWidth: CGFloat = 1200
+
+    private static let cardWidth: CGFloat = 280
 
     var body: some View {
         let wallpapers = filtered
+        ScrollViewReader { scroller in
+            page(wallpapers)
+                .onPageKey { handle($0, in: wallpapers, scroller: scroller) }
+        }
+        .environment(\.gridSelection, selection)
+        // What was chosen may not be there any more.
+        .onChange(of: [filter.rawValue, category ?? "", sort.rawValue, layout.rawValue, model.router.searchText]) { selection.id = nil }
+    }
+
+    private func handle(_ key: PageKey, in wallpapers: [Wallpaper], scroller: ScrollViewProxy) -> Bool {
+        let index = selection.id.flatMap { id in wallpapers.firstIndex { $0.id == id } }
+        switch key {
+        case .up, .down, .left, .right:
+            let columns = layout == .list ? 1 : GridNavigation.columns(in: gridWidth, minimum: Self.cardWidth, spacing: Theme.Space.xl)
+            guard let next = GridNavigation.index(after: index, key: key, count: wallpapers.count, columns: columns) else { return false }
+            selection.id = wallpapers[next].id
+            // Rows are centred, so what comes next is already in view.
+            withAnimation(.smooth(duration: 0.25)) { scroller.scrollTo(wallpapers[next].id, anchor: .center) }
+            return true
+        case .open, .set, .lookDown:
+            guard let index else { return false }
+            let wallpaper = wallpapers[index], probe = selection.probe(for: wallpaper.id)
+            switch key {
+            case .open: model.open(wallpaper, from: probe)
+            case .set: model.setWallpaper(wallpaper, on: .allDisplays, from: probe)
+            default: return model.showcase.press(.init(wallpaper: wallpaper, probe: probe))
+            }
+            return true
+        case .cancel:
+            guard index != nil, !model.showcase.isShowing else { return false }
+            selection.id = nil
+            return true
+        case .lookUp:
+            return false
+        }
+    }
+
+    private func page(_ wallpapers: [Wallpaper]) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: Theme.Space.xl) {
                 header
@@ -66,7 +108,7 @@ struct LibraryView: View {
                     WallpaperTable(wallpapers: wallpapers, sort: $sort)
                 } else {
                     LazyVGrid(
-                        columns: [GridItem(.adaptive(minimum: 280, maximum: 440), spacing: Theme.Space.xl, alignment: .top)],
+                        columns: [GridItem(.adaptive(minimum: Self.cardWidth, maximum: 440), spacing: Theme.Space.xl, alignment: .top)],
                         alignment: .leading,
                         spacing: Theme.Space.xxl
                     ) {
@@ -74,6 +116,7 @@ struct LibraryView: View {
                             WallpaperCard(wallpaper: wallpaper)
                         }
                     }
+                    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { gridWidth = $0 }
                 }
             }
             .padding(.horizontal, Theme.Space.page)
@@ -82,6 +125,7 @@ struct LibraryView: View {
             .frame(maxWidth: Theme.Layout.galleryMaxWidth, alignment: .leading)
             .frame(maxWidth: .infinity)
         }
+        .tracksScroll()
     }
 
     private var header: some View {
@@ -141,7 +185,7 @@ struct LibraryView: View {
     }
 
     private var importProgress: some View {
-        HStack(spacing: Theme.Space.sm - 2) {
+        HStack(spacing: Theme.Space.snug) {
             ProgressView().controlSize(.small)
             Text("Importing \(model.library.importJobs.map(\.name).joined(separator: ", "))…")
                 .font(Theme.TypeScale.bodyMedium)
@@ -149,7 +193,7 @@ struct LibraryView: View {
                 .lineLimit(1)
         }
         .padding(.horizontal, Theme.Space.md)
-        .padding(.vertical, Theme.Space.sm - 2)
+        .padding(.vertical, Theme.Space.snug)
         .background(Capsule().fill(Theme.Surface.base))
         .overlay(Capsule().strokeBorder(Theme.Surface.stroke))
     }
@@ -286,9 +330,11 @@ struct WallpaperTable: View {
 private struct WallpaperRow: View {
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.gridSelection) private var selection
     let index: Int
     let wallpaper: Wallpaper
     @State private var hovering = false
+    @State private var probe = ArtworkProbe()
 
     private var isOnDesktop: Bool { !model.engine.displays(showing: wallpaper.id).isEmpty }
 
@@ -307,6 +353,7 @@ private struct WallpaperRow: View {
                     RoundedRectangle(cornerRadius: Theme.Radius.xs + 2, style: .continuous)
                         .strokeBorder(Theme.Surface.artworkEdge)
                 )
+                .artworkOrigin(probe)
 
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
@@ -355,8 +402,9 @@ private struct WallpaperRow: View {
         .padding(.vertical, 7)
         .background(
             RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous)
-                .fill(hovering ? Theme.Surface.base : .clear)
+                .fill(isSelected ? Theme.Surface.pressed : (hovering ? Theme.Surface.base : .clear))
         )
+        .onAppear { selection?.register(probe, for: wallpaper.id) }
         .contentShape(Rectangle())
         .onTapGesture(perform: open)
         .onHover { hovering = $0 }
@@ -367,6 +415,8 @@ private struct WallpaperRow: View {
         .accessibilityAction { open() }
     }
 
+    private var isSelected: Bool { selection?.id == wallpaper.id }
+
     private func cell(_ text: String) -> some View {
         Text(verbatim: text)
             .font(Theme.TypeScale.caption)
@@ -376,7 +426,7 @@ private struct WallpaperRow: View {
     }
 
     private func open() {
-        model.router.open(wallpaper.kind == .shader ? .studio(wallpaper.id) : .wallpaper(wallpaper.id))
+        model.open(wallpaper, from: probe, radius: Theme.Radius.xs + 2)
     }
 }
 

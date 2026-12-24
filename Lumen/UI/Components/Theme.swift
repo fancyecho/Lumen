@@ -37,6 +37,9 @@ enum Theme {
         static let elevated = Color.white.opacity(0.085)
         static let hover = Color.white.opacity(0.12)
         static let pressed = Color.white.opacity(0.18)
+        /// What is chosen: a filter, a segment, a page, a panel that is showing. Never off-white —
+        /// that belongs to the one primary action, and used for both it pointed everywhere at once.
+        static let selected = Color.white.opacity(0.24)
         static let mediaFill = Color.white.opacity(0.05)
         static let stroke = Color.white.opacity(0.08)
         static let strokeHover = Color.white.opacity(0.22)
@@ -54,6 +57,8 @@ enum Theme {
     enum Space {
         static let xxs: CGFloat = 4
         static let xs: CGFloat = 8
+        /// Between a picture and its caption, and the inset of badges on artwork.
+        static let snug: CGFloat = 10
         static let sm: CGFloat = 12
         static let md: CGFloat = 16
         static let lg: CGFloat = 20
@@ -147,6 +152,18 @@ extension View {
             .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous).strokeBorder(stroke, lineWidth: 1))
     }
 
+    /// For a row of chips that scrolls sideways with something beside it: chips fade out before the
+    /// edge instead of being cut through a word, and the last one can still be scrolled clear.
+    func fadesTrailingEdge(_ width: CGFloat = 28) -> some View {
+        contentMargins(.trailing, width, for: .scrollContent)
+            .mask {
+                HStack(spacing: 0) {
+                    Color.black
+                    LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing).frame(width: width)
+                }
+            }
+    }
+
     /// Rounded artwork frame shared by every gallery card: edge hairline, grounded shadow, gentle hover lift.
     func artworkFrame(radius: CGFloat = Theme.Radius.lg, isHovering: Bool = false, highlight: Color? = nil, lifts: Bool = true) -> some View {
         modifier(ArtworkFrame(radius: radius, isHovering: isHovering, highlight: highlight, lifts: lifts))
@@ -203,7 +220,7 @@ struct PageHeader<Trailing: View>: View {
 
     var body: some View {
         HStack(alignment: .bottom, spacing: Theme.Space.xl) {
-            VStack(alignment: .leading, spacing: Theme.Space.xs + 2) {
+            VStack(alignment: .leading, spacing: Theme.Space.snug) {
                 Eyebrow(text: eyebrow)
                 Text(verbatim: title)
                     .font(Theme.TypeScale.pageTitle)
@@ -236,7 +253,7 @@ struct SectionTitle<Trailing: View>: View {
 
     var body: some View {
         HStack(alignment: .lastTextBaseline, spacing: Theme.Space.md) {
-            VStack(alignment: .leading, spacing: Theme.Space.xxs + 1) {
+            VStack(alignment: .leading, spacing: Theme.Space.xxs) {
                 Text(verbatim: title)
                     .font(Theme.TypeScale.sectionTitle)
                     .foregroundStyle(Theme.Ink.primary)
@@ -468,17 +485,16 @@ struct FilterChip: View {
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
-    /// Selection is shown by luminance, not hue: a light capsule with dark text reads instantly and
-    /// never fights the artwork's colours.
+    /// Selection is shown by luminance, not hue, so it never fights the artwork's colours.
     private var foreground: Color {
-        if isSelected { return style == .standard ? Theme.Ink.onLight : Theme.Ink.primary }
+        if isSelected { return Theme.Ink.primary }
         return hovering ? Theme.Ink.primary : Theme.Ink.secondary
     }
 
     private var fill: Color {
         switch style {
         case .standard:
-            isSelected ? Color.white.opacity(0.9) : (hovering ? Theme.Surface.hover : Theme.Surface.base)
+            isSelected ? Theme.Surface.selected : (hovering ? Theme.Surface.hover : Theme.Surface.base)
         case .quiet:
             isSelected ? Theme.Surface.pressed : (hovering ? Theme.Surface.base : .clear)
         }
@@ -520,8 +536,9 @@ struct StatusDot: View {
     @State private var pulse = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.appearsActive) private var appearsActive
+    @Environment(\.isPageCovered) private var isPageCovered
 
-    private var shouldPulse: Bool { pulsing && !reduceMotion && appearsActive }
+    private var shouldPulse: Bool { pulsing && !reduceMotion && appearsActive && !isPageCovered }
 
     var body: some View {
         Circle()
@@ -625,6 +642,8 @@ enum ChromeKind {
     case primary
     /// Neutral Liquid Glass with white text.
     case secondary
+    /// A secondary button whose panel or mode is on.
+    case active
 }
 
 struct LumenButtonStyle: ButtonStyle {
@@ -694,15 +713,15 @@ struct ChromeLabel<Label: View>: View {
             shape
                 .fill(Color.white.opacity(lit ? 1 : 0.9))
                 .shadow(color: .black.opacity(0.22), radius: 8, y: 3)
-        case .secondary:
+        case .secondary, .active:
             Color.clear
                 .glassEffect(.regular, in: shape)
-                .overlay(shape.fill(Color.white.opacity(lit ? 0.09 : 0)))
+                .overlay(shape.fill(kind == .active ? Theme.Surface.selected : Color.white.opacity(lit ? 0.09 : 0)))
         }
     }
 }
 
-/// A glass capsule of options with an off-white selected segment — 28 pt tall, so it lines up with
+/// A glass capsule of options with the selected segment lit — 28 pt tall, so it lines up with
 /// regular `ChromeLabel` buttons and menus in the same row.
 struct GlassSegmentedControl<Value: Hashable>: View {
     struct Option {
@@ -738,10 +757,10 @@ struct GlassSegmentedControl<Value: Hashable>: View {
                 if showsTitles { Text(option.title).lineLimit(1) }
             }
             .font(.system(size: 12, weight: .semibold))
-            .foregroundStyle(selected ? Theme.Ink.onLight : Theme.Ink.secondary)
+            .foregroundStyle(selected ? Theme.Ink.primary : Theme.Ink.secondary)
             .padding(.horizontal, showsTitles ? 12 : 0)
             .frame(minWidth: 30, minHeight: 24, maxHeight: 24)
-            .background(Capsule().fill(selected ? Color.white.opacity(0.9) : .clear))
+            .background(Capsule().fill(selected ? Theme.Surface.selected : .clear))
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)

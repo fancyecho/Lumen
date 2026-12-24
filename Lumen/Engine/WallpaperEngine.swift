@@ -114,6 +114,15 @@ final class WallpaperEngine {
         rebuild(animated: animated)
     }
 
+    /// Which wallpaper is on which display, to put back with `restore`.
+    var currentAssignments: AssignmentStore { assignments }
+
+    func restore(_ snapshot: AssignmentStore) {
+        assignments = snapshot
+        assignments.save()
+        rebuild(animated: true)
+    }
+
     func clear(_ target: DisplayTarget) {
         assignments.clear(target)
         assignments.save()
@@ -412,7 +421,7 @@ final class WallpaperEngine {
                 if reason == nil, settings.pauseWhenCovered, occlusion.isCovered(displayID) {
                     reason = .covered
                 }
-                host.setActive(reason == nil)
+                host.setActive(reason == nil, eased: reason?.isWatched ?? true)
             }
             updated.append(Display(
                 id: displayID,

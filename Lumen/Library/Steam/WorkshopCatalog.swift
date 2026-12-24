@@ -369,6 +369,8 @@ final class WorkshopBrowser {
 
     private func apply(_ result: WorkshopCatalog.Page) {
         items = result.items
+        // The preview panel opens on something: empty, it was a third of the window asking for a click.
+        if selection == nil { selection = items.first }
         pageCount = result.pageCount
         resultCount = result.resultCount
         hasNext = result.hasNext
@@ -394,7 +396,7 @@ enum WorkshopPreviews {
         config.requestCachePolicy = .returnCacheDataElseLoad
         return URLSession(configuration: config)
     }()
-    @MainActor private static let stills = NSCache<NSURL, NSImage>()
+    @MainActor private static let stills = NSCache<NSURL, Artwork>()
 
     static func data(for url: URL) async -> Data? {
         try? await session.data(from: url).0
@@ -402,20 +404,21 @@ enum WorkshopPreviews {
 
     /// The first frame, at most `maxPixel` on its long side.
     @MainActor
-    static func still(for url: URL, maxPixel: Int = 640) async -> NSImage? {
+    static func still(for url: URL, maxPixel: Int = 640) async -> Artwork? {
         if let cached = stills.object(forKey: url as NSURL) { return cached }
         guard let data = await data(for: url) else { return nil }
-        let image = await Task.detached(priority: .utility) { () -> NSImage? in
-            guard let source = CGImageSourceCreateWithData(data as CFData, nil),
-                  let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, [
-                      kCGImageSourceCreateThumbnailFromImageAlways: true,
-                      kCGImageSourceCreateThumbnailWithTransform: true,
-                      kCGImageSourceThumbnailMaxPixelSize: maxPixel,
-                  ] as CFDictionary)
-            else { return nil }
-            return NSImage(cgImage: cgImage, size: NSSize(width: cgImage.width, height: cgImage.height))
+        let decoded = await Task.detached(priority: .utility) { () -> CGImage? in
+            guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+            return CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceThumbnailMaxPixelSize: maxPixel,
+            ] as CFDictionary)
         }.value
-        if let image { stills.setObject(image, forKey: url as NSURL) }
-        return image
+        guard let decoded else { return nil }
+        // Workshop previews are squares; cropped to a card around the middle they lose heads.
+        let still = Artwork(decoded, focus: await ArtworkFocus.forCard(decoded), isWholeFrame: false)
+        stills.setObject(still, forKey: url as NSURL)
+        return still
     }
 }

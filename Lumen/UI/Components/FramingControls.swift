@@ -45,6 +45,7 @@ struct FramingControls: View {
     private func displayMock(_ framing: WallpaperFraming) -> some View {
         VStack(spacing: 0) {
             FramedWallpaperPreview(wallpaper: wallpaper, framing: framing, scaling: model.settings.videoScaling)
+                .background { ThumbnailView(wallpaper: wallpaper, crop: .desktop) }
                 .aspectRatio(displayAspect, contentMode: .fit)
                 .overlay {
                     if isAdjusting {
@@ -65,14 +66,22 @@ struct FramingControls: View {
                 .animation(Theme.Motion.quick, value: isAdjusting)
                 .help("Drag to move the wallpaper, pinch to zoom")
 
-            // Stand: reads as "this is your display" at a glance.
-            RoundedRectangle(cornerRadius: 2, style: .continuous)
-                .fill(LinearGradient(colors: [Color.white.opacity(0.16), Color.white.opacity(0.07)], startPoint: .top, endPoint: .bottom))
-                .frame(width: 44, height: 14)
-            Capsule()
-                .fill(Color.white.opacity(0.14))
-                .frame(width: 112, height: 4)
+            // What it stands on reads as "this is your display" at a glance — so it has to be the right one.
+            if NSScreen.screens.first?.isBuiltin == true {
+                UnevenRoundedRectangle(bottomLeadingRadius: 6, bottomTrailingRadius: 6, style: .continuous)
+                    .fill(LinearGradient(colors: [Color.white.opacity(0.24), Color.white.opacity(0.1)], startPoint: .top, endPoint: .bottom))
+                    .frame(height: 7)
+                    .padding(.horizontal, -14)
+            } else {
+                RoundedRectangle(cornerRadius: 2, style: .continuous)
+                    .fill(LinearGradient(colors: [Color.white.opacity(0.16), Color.white.opacity(0.07)], startPoint: .top, endPoint: .bottom))
+                    .frame(width: 44, height: 14)
+                Capsule()
+                    .fill(Color.white.opacity(0.14))
+                    .frame(width: 112, height: 4)
+            }
         }
+        .padding(.horizontal, NSScreen.screens.first?.isBuiltin == true ? 14 : 0)
     }
 
     private var panGesture: some Gesture {
@@ -113,14 +122,7 @@ struct FramingControls: View {
         case .web, .native:
             return (0, 0)
         case .video, .scene:
-            let content: CGSize
-            if let video = wallpaper.video {
-                content = CGSize(width: video.width, height: video.height)
-            } else if let width = wallpaper.package?.width, let height = wallpaper.package?.height {
-                content = CGSize(width: width, height: height)
-            } else {
-                return (0, 0)
-            }
+            guard let content = wallpaper.contentSize else { return (0, 0) }
             let bounds = CGRect(origin: .zero, size: previewSize)
             let placed = start.rect(for: content, in: bounds, scaling: model.settings.videoScaling)
             let overflowX = placed.width - bounds.width
@@ -130,24 +132,43 @@ struct FramingControls: View {
         }
     }
 
-    private var displayAspect: CGFloat {
-        guard let frame = NSScreen.screens.first?.frame, frame.height > 0 else { return 16.0 / 10.0 }
+    private var displayAspect: CGFloat { NSScreen.mainDisplayAspect }
+
+    /// Explains why a direction is stuck: there's no cropped area to reveal there.
+    private func roomHint(for framing: WallpaperFraming) -> String? {
+        guard let room = wallpaper.room(scaling: model.settings.videoScaling), framing.zoom < 1.01,
+              model.settings.videoScaling == .fill
+        else { return nil }
+        switch room {
+        case (false, false): return String(localized: "This wallpaper already matches your display's shape. Zoom in to make room to move it.")
+        case (true, false): return String(localized: "Only the horizontal position has room to move at 1× zoom.")
+        case (false, true): return String(localized: "Only the vertical position has room to move at 1× zoom.")
+        case (true, true): return nil
+        }
+    }
+}
+
+extension NSScreen {
+    /// Width over height of the main display.
+    fileprivate static var mainDisplayAspect: CGFloat {
+        guard let frame = screens.first?.frame, frame.height > 0 else { return 16.0 / 10.0 }
         return frame.width / frame.height
     }
+}
 
-    /// Explains why a direction seems stuck: there's no cropped area to reveal there.
-    private func roomHint(for framing: WallpaperFraming) -> String? {
-        guard wallpaper.kind == .video, let video = wallpaper.video, video.height > 0,
-              model.settings.videoScaling == .fill, framing.zoom < 1.01
-        else { return nil }
-        let content = Double(video.width) / Double(video.height)
-        let display = Double(displayAspect)
-        if abs(content - display) < 0.02 {
-            return String(localized: "The video already matches your display's shape. Zoom in to make room to move it.")
-        }
-        return content > display
-            ? String(localized: "Only the horizontal position has room to move at 1× zoom.")
-            : String(localized: "Only the vertical position has room to move at 1× zoom.")
+extension Wallpaper {
+    /// The size of the picture itself, for kinds that have one.
+    var contentSize: CGSize? {
+        if let video, video.width > 0, video.height > 0 { return CGSize(width: video.width, height: video.height) }
+        if let width = package?.width, let height = package?.height, width > 0, height > 0 { return CGSize(width: width, height: height) }
+        return nil
+    }
+
+    /// Which position sliders do anything on the main display right now; `nil` when both always do.
+    @MainActor
+    fileprivate func room(scaling: VideoScaling) -> (horizontal: Bool, vertical: Bool)? {
+        guard kind == .video || kind == .scene, let contentSize else { return nil }
+        return resolvedFraming.room(for: contentSize, in: CGSize(width: NSScreen.mainDisplayAspect * 1000, height: 1000), scaling: scaling)
     }
 }
 
@@ -157,13 +178,16 @@ struct FramingSliders: View {
     let wallpaper: Wallpaper
 
     var body: some View {
+        let room = wallpaper.room(scaling: model.settings.videoScaling)
         VStack(alignment: .leading, spacing: 12) {
             FramingSliderRow(title: "Horizontal", value: binding(\.horizontal), range: -1...1) { value in
                 offsetLabel(value, negative: String(localized: "Left"), positive: String(localized: "Right"))
             }
+            .disabled(room?.horizontal == false)
             FramingSliderRow(title: "Vertical", value: binding(\.vertical), range: -1...1) { value in
                 offsetLabel(value, negative: String(localized: "Top"), positive: String(localized: "Bottom"))
             }
+            .disabled(room?.vertical == false)
             FramingSliderRow(title: "Zoom", value: binding(\.zoom), range: WallpaperFraming.zoomRange) { value in
                 Theme.rateLabel((value * 20).rounded() / 20)
             }
@@ -205,6 +229,7 @@ struct FramingResetButton: View {
 }
 
 private struct FramingSliderRow: View {
+    @Environment(\.isEnabled) private var isEnabled
     let title: LocalizedStringKey
     @Binding var value: Double
     let range: ClosedRange<Double>
@@ -225,6 +250,7 @@ private struct FramingSliderRow: View {
                 .foregroundStyle(Theme.Ink.secondary)
                 .frame(width: 66, alignment: .trailing)
         }
+        .opacity(isEnabled ? 1 : 0.4)
     }
 }
 
@@ -242,7 +268,8 @@ private struct ThirdsGrid: Shape {
     }
 }
 
-/// Live preview that places the wallpaper exactly as the desktop does.
+/// Live preview that places the wallpaper exactly as the desktop does. Transparent until its first
+/// frame, so put a `ThumbnailView` behind it.
 struct FramedWallpaperPreview: NSViewRepresentable {
     @Environment(AppModel.self) private var model
     let wallpaper: Wallpaper
@@ -254,7 +281,7 @@ struct FramedWallpaperPreview: NSViewRepresentable {
     func makeNSView(context: Context) -> NSView {
         let container = NSView()
         container.wantsLayer = true
-        container.layer?.backgroundColor = NSColor.black.cgColor
+        container.alphaValue = 0
         context.coordinator.build(wallpaper, url: model.library.playbackURL(for: wallpaper), framing: framing, scaling: scaling, in: container)
         return container
     }
@@ -274,6 +301,7 @@ struct FramedWallpaperPreview: NSViewRepresentable {
         private var looper: AVPlayerLooper?
         private var shader: ShaderRenderer?
         private var scene: WallpaperRenderer?
+        private var readyObservation: NSKeyValueObservation?
 
         func build(_ wallpaper: Wallpaper, url: URL?, framing: WallpaperFraming, scaling: VideoScaling, in container: NSView) {
             let content: NSView
@@ -288,6 +316,10 @@ struct FramedWallpaperPreview: NSViewRepresentable {
                 view.contentSize = CGSize(width: video.width, height: video.height)
                 view.scaling = scaling
                 view.framing = framing
+                readyObservation = view.playerLayer.observe(\.isReadyForDisplay, options: [.initial, .new]) { [weak container] layer, _ in
+                    guard layer.isReadyForDisplay else { return }
+                    Task { @MainActor in container?.fadeInPreview() }
+                }
                 player.play()
                 self.player = player
                 playerView = view
@@ -296,12 +328,14 @@ struct FramedWallpaperPreview: NSViewRepresentable {
                 guard let config = wallpaper.shader,
                       let renderer = try? ShaderRenderer(config: config, settings: .preview, framing: framing)
                 else { return }
+                renderer.whenReady { [weak container] in container?.fadeInPreview() }
                 renderer.setActive(true)
                 shader = renderer
                 content = renderer.view
             case .scene:
                 // Display mock is at most ~300 pt wide, so 400k px is well past 2× without full-preview targets.
                 guard let renderer = AppModel.shared.engine.makePreviewRenderer(for: wallpaper, framing: framing, pixelBudget: 400_000) else { return }
+                renderer.whenReady { [weak container] in container?.fadeInPreview() }
                 renderer.setActive(true)
                 scene = renderer
                 content = renderer.view
@@ -321,6 +355,7 @@ struct FramedWallpaperPreview: NSViewRepresentable {
         }
 
         func tearDown() {
+            readyObservation = nil
             player?.pause()
             looper?.disableLooping()
             looper = nil

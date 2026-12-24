@@ -10,6 +10,7 @@ struct StudioEditorView: View {
     @State private var source = ""
     @State private var compileError: String?
     @State private var showsCode = false
+    @State private var palettes = PaletteDeck()
 
     var body: some View {
         Group {
@@ -17,7 +18,7 @@ struct StudioEditorView: View {
                 ScrollView {
                     HStack(alignment: .top, spacing: Theme.Space.xl) {
                         VStack(alignment: .leading, spacing: Theme.Space.md) {
-                            preview(config: config, framing: base.resolvedFraming)
+                            preview(base: base, config: config)
                             if showsCode {
                                 codeEditor
                             } else {
@@ -36,17 +37,22 @@ struct StudioEditorView: View {
                     .frame(maxWidth: Theme.Layout.galleryMaxWidth)
                     .frame(maxWidth: .infinity)
                 }
+                .tracksScroll()
             } else {
                 ContentUnavailableView("Shader not found", systemImage: "questionmark.square.dashed")
             }
         }
         .onAppear(perform: load)
+        .onChange(of: edits) { keepDraft() }
+        .onDisappear(perform: mentionDraft)
     }
 
     // MARK: Preview
 
-    private func preview(config: ShaderConfig, framing: WallpaperFraming) -> some View {
-        ShaderPreview(config: config, settings: ShaderRenderSettings(frameRate: 60, pixelBudget: 1_600_000), framing: framing)
+    private func preview(base: Wallpaper, config: ShaderConfig) -> some View {
+        var edited = base
+        edited.shader = config
+        return ShaderPreview(config: config, settings: ShaderRenderSettings(frameRate: 60, pixelBudget: 1_600_000), framing: base.resolvedFraming)
             .aspectRatio(16.0 / 9.0, contentMode: .fit)
             .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.xxl, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: Theme.Radius.xxl, style: .continuous).strokeBorder(Theme.Surface.scrimStroke))
@@ -54,10 +60,11 @@ struct StudioEditorView: View {
                 ArtBadge(text: "Live", symbol: "sparkles").padding(Theme.Space.md)
             }
             .shadow(color: .black.opacity(0.5), radius: 30, y: 16)
+            .artworkHero(edited)
     }
 
     private var codeEditor: some View {
-        VStack(alignment: .leading, spacing: Theme.Space.sm - 2) {
+        VStack(alignment: .leading, spacing: Theme.Space.snug) {
             HStack(spacing: Theme.Space.xs) {
                 Text("Fragment shader")
                     .font(Theme.TypeScale.cardTitle)
@@ -121,7 +128,21 @@ struct StudioEditorView: View {
     private func controls(base: Wallpaper, config: ShaderConfig) -> some View {
         VStack(alignment: .leading, spacing: Theme.Space.lg) {
             VStack(alignment: .leading, spacing: Theme.Space.xs) {
-                Eyebrow(text: base.isBuiltin ? "Preset" : "Your shader")
+                HStack(spacing: Theme.Space.xs) {
+                    Eyebrow(text: base.isBuiltin ? "Preset" : "Your shader")
+                    Spacer(minLength: Theme.Space.xs)
+                    if isEdited(base) {
+                        Text("Edited")
+                            .font(Theme.TypeScale.label)
+                            .foregroundStyle(Theme.Ink.secondary)
+                        Button("Revert") { revert(to: base) }
+                            .buttonStyle(.lumenSecondary)
+                            .controlSize(.small)
+                            .help("Discard your unsaved changes")
+                    }
+                }
+                // The button's height, always, so the panels below don't move when it appears.
+                .frame(height: 24)
                 TextField("Name", text: $title)
                     .textFieldStyle(.plain)
                     .font(Theme.TypeScale.artworkTitle)
@@ -135,7 +156,7 @@ struct StudioEditorView: View {
             }
 
             panel("Palette", symbol: "paintpalette") {
-                HStack(spacing: Theme.Space.sm - 2) {
+                HStack(spacing: Theme.Space.snug) {
                     ForEach(0..<4, id: \.self) { index in
                         ColorPicker("Colour \(index + 1)", selection: colorBinding(index), supportsOpacity: false)
                             .labelsHidden()
@@ -165,12 +186,20 @@ struct StudioEditorView: View {
                 }
             }
 
-            VStack(alignment: .leading, spacing: Theme.Space.sm - 2) {
+            VStack(alignment: .leading, spacing: Theme.Space.snug) {
                 SetWallpaperButton { target in apply(base: base, target: target) }
                     .controlSize(.large)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    .overlay(alignment: .trailing) {
+                        // The page's own subject, which carries the edits as they stand.
+                        if let subject = model.showcase.pageSubject {
+                            LookButton(wallpaper: subject.wallpaper).controlSize(.large)
+                        }
+                    }
                 HStack(spacing: Theme.Space.xs) {
-                    Button { save(base: base) } label: {
+                    Button {
+                        if let saved = save(base: base), base.isBuiltin { showCopy(saved) }
+                    } label: {
                         if base.isBuiltin {
                             Label("Save Copy", systemImage: "square.and.arrow.down")
                         } else {
@@ -206,7 +235,7 @@ struct StudioEditorView: View {
 
     private func panel<Content: View>(_ title: LocalizedStringKey, symbol: String, @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: Theme.Space.md) {
-            HStack(spacing: Theme.Space.sm - 2) {
+            HStack(spacing: Theme.Space.snug) {
                 IconWell(symbol: symbol, size: 28)
                 Text(title)
                     .font(Theme.TypeScale.cardTitle)
@@ -261,10 +290,58 @@ struct StudioEditorView: View {
 
     private func load() {
         guard config == nil, let base = model.library.wallpaper(id: wallpaperID), let shader = base.shader else { return }
-        config = shader
-        title = base.title
-        source = shader.resolvedSource ?? ""
+        if let draft = model.drafts.draft(for: wallpaperID) {
+            config = draft.config
+            title = draft.title
+            source = draft.source
+        } else {
+            show(base)
+        }
         showsCode = !base.isBuiltin && shader.presetKey == nil
+    }
+
+    private func show(_ base: Wallpaper) {
+        config = base.shader
+        title = base.title
+        source = base.shader?.resolvedSource ?? ""
+    }
+
+    // MARK: Drafts
+
+    /// Everything on the page that can be edited, as it stands.
+    private var edits: ShaderDraft? {
+        config.map { ShaderDraft(title: title, config: $0, source: source) }
+    }
+
+    private func isEdited(_ base: Wallpaper) -> Bool {
+        guard let shader = base.shader, let edits else { return false }
+        return edits != ShaderDraft(title: base.title, config: shader, source: shader.resolvedSource ?? "")
+    }
+
+    /// Nothing typed here is lost by leaving: unsaved edits wait as a draft for the next visit.
+    private func keepDraft() {
+        guard let base = model.library.wallpaper(id: wallpaperID), let edits else { return }
+        if isEdited(base) {
+            model.drafts.keep(edits, for: wallpaperID)
+        } else {
+            model.drafts.discard(wallpaperID)
+        }
+    }
+
+    private func mentionDraft() {
+        guard let base = model.library.wallpaper(id: wallpaperID), model.drafts.draft(for: wallpaperID) != nil else { return }
+        model.showToast(String(localized: "Your edits to “\(base.title)” are kept as a draft"), symbol: "pencil.line")
+    }
+
+    private func revert(to base: Wallpaper) {
+        withAnimation(.smooth) { show(base) }
+        compileError = nil
+    }
+
+    /// Edits to a preset live on in the saved copy, so the editor moves over to it.
+    private func showCopy(_ copy: Wallpaper) {
+        model.router.back()
+        model.router.open(.studio(copy.id))
     }
 
     private func runCode() {
@@ -275,18 +352,8 @@ struct StudioEditorView: View {
     }
 
     private func randomizePalette() {
-        let hue = Double.random(in: 0...1)
-        func color(_ offset: Double, _ saturation: Double, _ brightness: Double) -> RGBAColor {
-            RGBAColor(Color(hue: (hue + offset).truncatingRemainder(dividingBy: 1), saturation: saturation, brightness: brightness))
-        }
-        withAnimation(.smooth) {
-            config?.params.colors = [
-                color(0, 0.7, 0.12),
-                color(0.06, 0.72, 0.78),
-                color(0.22, 0.55, 0.92),
-                color(0.12, 0.22, 1.0),
-            ]
-        }
+        let palette = palettes.next()
+        withAnimation(.smooth) { config?.params.colors = palette.map(RGBAColor.init(hex:)) }
     }
 
     private func resetParams(base: Wallpaper) {
@@ -309,6 +376,7 @@ struct StudioEditorView: View {
                 title: name == base.title ? "\(base.title) Remix" : name,
                 config: config, category: base.category
             )
+            model.drafts.discard(base.id)
             model.showToast(String(localized: "Saved “\(copy.title)” to your library"), symbol: "square.and.arrow.down.fill")
             return copy
         }
@@ -316,6 +384,9 @@ struct StudioEditorView: View {
         updated.title = name
         updated.shader = config
         model.library.update(updated)
+        title = name
+        // Code that hasn't been run isn't part of the saved shader yet, so it stays a draft.
+        keepDraft()
         model.engine.reload(wallpaperID: updated.id)
         model.showToast(String(localized: "Saved “\(updated.title)”"), symbol: "checkmark.circle.fill")
         return updated
@@ -324,10 +395,10 @@ struct StudioEditorView: View {
     private func apply(base: Wallpaper, target: DisplayTarget) {
         guard let config else { return }
         if base.isBuiltin, config == base.shader {
-            model.setWallpaper(base, on: target)
+            model.setWallpaper(base, on: target, from: model.flight.hero)
         } else if let saved = save(base: base) {
-            model.setWallpaper(saved, on: target)
-            if base.isBuiltin { model.router.back() ; model.router.open(.studio(saved.id)) }
+            model.setWallpaper(saved, on: target, from: model.flight.hero)
+            if base.isBuiltin { showCopy(saved) }
         }
     }
 }

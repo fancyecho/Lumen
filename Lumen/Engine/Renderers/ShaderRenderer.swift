@@ -60,9 +60,10 @@ final class ShaderRenderer: NSObject, WallpaperRenderer, MTKViewDelegate {
     private var settings: ShaderRenderSettings
     /// Animation clock in "shader seconds" (already multiplied by speed), so speed
     /// changes and pauses never make the animation jump.
-    private var clock: Double = 12
+    private var clock: Double
     private var lastFrame: CFTimeInterval?
     private var isActive = false
+    private var ease = MotionEase()
     private var isReady = false
     private var isTornDown = false
     private var readyHandlers: [@MainActor () -> Void] = []
@@ -76,6 +77,7 @@ final class ShaderRenderer: NSObject, WallpaperRenderer, MTKViewDelegate {
         self.source = source
         params = config.params
         detail = config.detail
+        clock = config.coverTime
         uniforms = ShaderUniforms(params: config.params)
         uniforms.framing = framing.shaderVector
         self.settings = settings
@@ -104,11 +106,14 @@ final class ShaderRenderer: NSObject, WallpaperRenderer, MTKViewDelegate {
 
     // MARK: WallpaperRenderer
 
-    func setActive(_ active: Bool) {
+    func setActive(_ active: Bool) { setActive(active, eased: false) }
+
+    func setActive(_ active: Bool, eased: Bool) {
         guard !isTornDown, active != isActive else { return }
         isActive = active
-        lastFrame = nil
-        metalView.isPaused = !active
+        if metalView.isPaused { lastFrame = nil }
+        ease.set(running: active, eased: eased && isReady)
+        metalView.isPaused = !active && !ease.isCoasting
     }
 
     func whenReady(_ handler: @escaping @MainActor () -> Void) {
@@ -163,10 +168,15 @@ final class ShaderRenderer: NSObject, WallpaperRenderer, MTKViewDelegate {
 
     private func render(in view: MTKView) {
         // A hidden window gets no drawables; asking would stall the main thread for a second.
-        if let window = view.window, !window.occlusionState.contains(.visible), isReady { return }
+        if let window = view.window, !window.occlusionState.contains(.visible), isReady {
+            // Nobody sees it glide to a stop, and without frames it never would.
+            if !isActive { metalView.isPaused = true }
+            return
+        }
         let now = CACurrentMediaTime()
-        if isActive, let lastFrame {
-            clock += min(now - lastFrame, 0.1) * params.speed
+        if isActive || ease.isCoasting, let lastFrame {
+            clock += ease.advance(by: min(now - lastFrame, 0.1)) * params.speed
+            if !isActive, !ease.isCoasting { metalView.isPaused = true }
         }
         lastFrame = now
 

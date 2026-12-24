@@ -8,6 +8,9 @@ struct RootView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isDropTargeted = false
     @State private var isWindowOpen = true
+    @State private var isScrolled = false
+    @State private var stageShowsPlayback = false
+    @AppStorage("workshopSource") private var workshopSource: WorkshopMode = .steam
     @FocusState private var isSearchFocused: Bool
 
     var body: some View {
@@ -17,15 +20,38 @@ struct RootView: View {
         ZStack {
             AmbientBackdrop(focus: isWindowOpen ? focusedWallpaper : nil)
             if isWindowOpen {
-                page
-                    .id(pageID)
-                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: 6)))
-                    // The room runs up behind the toolbar; the system edge effect would draw a solid band
-                    // across it (at rest too, on macOS 27).
-                    .scrollEdgeEffectHidden(true, for: .top)
+                Group {
+                    // The tab's page stays alive under a detail page: rebuilding it on the way back
+                    // threw away the scroll position, the filters and the sort order.
+                    let isCovered = model.router.route != nil
+                    tabPage
+                        .id(model.router.tab)
+                        .environment(\.isPageCovered, isCovered)
+                        .opacity(isCovered ? 0 : 1)
+                        .allowsHitTesting(!isCovered)
+                        .disabled(isCovered)
+                        .accessibilityHidden(isCovered)
+                        .transition(pageTransition)
+                    if let route = model.router.route {
+                        detailPage(route)
+                            .id(route)
+                            .transition(model.flight.picture == nil ? pageTransition : .opacity)
+                    }
+                    ArtworkFlightLayer()
+                }
+                // The room runs up behind the toolbar; the system edge effect would draw a solid band
+                // across it (at rest too, on macOS 27).
+                .scrollEdgeEffectHidden(true, for: .top)
             }
         }
         .animation(reduceMotion ? nil : Theme.Motion.smooth, value: pageID)
+        .onPreferenceChange(IsScrolled.self) { isScrolled = $0 }
+        .onPreferenceChange(HidesNowPlaying.self) { stageShowsPlayback = $0 }
+        .overlay(alignment: .top) {
+            ToolbarShade()
+                .opacity(isScrolled ? 1 : 0)
+                .animation(reduceMotion ? nil : Theme.Motion.smooth, value: isScrolled)
+        }
         .safeAreaBar(edge: .bottom) {
             if isWindowOpen, showsNowPlaying {
                 NowPlayingBar()
@@ -78,16 +104,17 @@ struct RootView: View {
             ),
             titleVisibility: .visible
         ) {
-            Button("Delete", role: .destructive) {
+            Button("Move to Trash", role: .destructive) {
                 if let wallpaper = model.pendingDeletion { model.delete(wallpaper) }
                 model.pendingDeletion = nil
             }
         } message: {
-            Text("Lumen's copy of this wallpaper is removed. The original file you imported is not touched.")
+            Text("Lumen's copy goes to the Trash. To get it back later, drag it from there into Lumen.")
         }
         .frame(minWidth: Theme.Layout.minWindowWidth, minHeight: Theme.Layout.minWindowHeight)
         .preferredColorScheme(.dark)
         .tint(Theme.accent)
+        .onPageKey(handle)
         .onAppear(perform: windowAppeared)
         .onDisappear(perform: windowDisappeared)
         .onChange(of: router.searchText) { _, text in
@@ -98,20 +125,27 @@ struct RootView: View {
     }
 
     @ViewBuilder
-    private var page: some View {
-        switch model.router.route {
+    private var tabPage: some View {
+        switch model.router.tab {
+        case .home: HomeView()
+        case .library: LibraryView()
+        case .workshop: WorkshopView()
+        case .studio: StudioView()
+        case .playlists: PlaylistsView()
+        }
+    }
+
+    @ViewBuilder
+    private func detailPage(_ route: Route) -> some View {
+        switch route {
         case .wallpaper(let id): WallpaperDetailView(wallpaperID: id)
         case .studio(let id): StudioEditorView(wallpaperID: id)
         case .playlist(let id): PlaylistEditorView(playlistID: id)
-        case nil:
-            switch model.router.tab {
-            case .home: HomeView()
-            case .library: LibraryView()
-            case .workshop: WorkshopView()
-            case .studio: StudioView()
-            case .playlists: PlaylistsView()
-            }
         }
+    }
+
+    private var pageTransition: AnyTransition {
+        reduceMotion ? .opacity : .opacity.combined(with: .offset(y: 6))
     }
 
     private var pageID: String {
@@ -120,8 +154,20 @@ struct RootView: View {
 
     /// The Workshop is a store front with its own pager and preview sidebar running to the bottom
     /// edge; a transport bar floating over them only gets in the way, so it steps aside there.
+    /// On Home the stage already is that bar, until it scrolls out of sight.
     private var showsNowPlaying: Bool {
-        !(model.router.route == nil && model.router.tab == .workshop)
+        guard model.router.route == nil else { return true }
+        switch model.router.tab {
+        case .workshop: return false
+        case .home: return !stageShowsPlayback
+        case .library, .studio, .playlists: return true
+        }
+    }
+
+    /// The field searches whatever page is open, and says which.
+    private var searchPrompt: LocalizedStringKey {
+        let searchesSteam = model.router.route == nil && model.router.tab == .workshop && workshopSource == .steam
+        return searchesSteam ? "Search the Steam Workshop" : "Search wallpapers"
     }
 
     private var focusedWallpaper: Wallpaper? {
@@ -138,7 +184,7 @@ struct RootView: View {
         // buttons, where their glass shapes melted into one. Back keeps its slot (dimmed on top-level
         // pages) so the tabs don't jump sideways every time a detail page opens or closes.
         ToolbarItem(placement: .navigation) {
-            ToolbarBackButton(isEnabled: model.router.route != nil) { model.router.back() }
+            ToolbarBackButton(isEnabled: model.router.route != nil) { model.goBack() }
                 // Its own glass circle with a real gap: inside the shared toolbar background it
                 // melted into the tab bar beside it (a fixed spacer doesn't apply on the leading edge).
                 .padding(.trailing, Theme.Space.xs)
@@ -169,6 +215,7 @@ struct RootView: View {
 
         ToolbarItem(placement: .automatic) {
             ToolbarSearchField(
+                prompt: searchPrompt,
                 text: Binding(get: { model.router.searchText }, set: { model.router.searchText = $0 }),
                 isFocused: $isSearchFocused
             )
@@ -219,6 +266,26 @@ struct RootView: View {
         return model.router.tab == .workshop || downloads.contains { !$0.isFinished }
     }
 
+    /// What every page answers to, once the page itself has passed.
+    private func handle(_ key: PageKey) -> Bool {
+        switch key {
+        case .lookDown: return model.showcase.press(nil)
+        case .lookUp:
+            model.showcase.release()
+            return true
+        case .cancel:
+            if model.showcase.isShowing {
+                model.showcase.dismiss()
+            } else if model.router.route != nil {
+                model.goBack()
+            } else {
+                return false
+            }
+            return true
+        default: return false
+        }
+    }
+
     private func showWorkshop(_ mode: WorkshopMode) {
         // The Workshop page keeps its mode in this key (@AppStorage there).
         UserDefaults.standard.set(mode.rawValue, forKey: "workshopSource")
@@ -229,6 +296,7 @@ struct RootView: View {
         isWindowOpen = true
         NSApp.setActivationPolicy(.regular)
         SearchFieldFocus.install()
+        PageKeys.shared.install()
         #if DEBUG
         // Launch flags live in the argument domain for the whole process, and this runs every time
         // the window reappears (menu bar, Dock). Applying them again snapped a window the person had
@@ -336,9 +404,69 @@ struct RootView: View {
         // Single-instance `Window` stays alive in SwiftUI after closing; unmount pages so live
         // preview renderers, decoders and animations are torn down instead of running in the background.
         isWindowOpen = false
+        model.covers.cancelPending()
         if model.settings.dockIconMode == .whileWindowOpen {
             NSApp.setActivationPolicy(.accessory)
         }
+    }
+}
+
+extension EnvironmentValues {
+    /// A tab page kept alive, invisibly, under an open detail page. Anything that moves or decodes
+    /// must stop while this is set.
+    @Entry var isPageCovered = false
+}
+
+/// Set by a page whose own content shows what is playing, with its controls.
+struct HidesNowPlaying: PreferenceKey {
+    static let defaultValue = false
+    static func reduce(value: inout Bool, nextValue: () -> Bool) { value = value || nextValue() }
+}
+
+/// Set while the page in front is scrolled, so pictures are passing behind the toolbar.
+struct IsScrolled: PreferenceKey {
+    static let defaultValue = false
+    static func reduce(value: inout Bool, nextValue: () -> Bool) { value = value || nextValue() }
+}
+
+private struct ScrollTracker: ViewModifier {
+    @Environment(\.isPageCovered) private var isPageCovered
+    @State private var isScrolled = false
+
+    func body(content: Content) -> some View {
+        content
+            .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top > 16 } action: { _, scrolled in
+                isScrolled = scrolled
+            }
+            .preference(key: IsScrolled.self, value: isScrolled && !isPageCovered)
+    }
+}
+
+extension View {
+    /// For a page's vertical `ScrollView`: tells the window when pictures slide under the toolbar.
+    func tracksScroll() -> some View { modifier(ScrollTracker()) }
+}
+
+/// Two soft pools of shade behind the toolbar's controls while pictures pass under them. The window
+/// buttons and the tabs vanished against a bright picture; shading just those places keeps them
+/// readable and leaves the picture between them alone.
+private struct ToolbarShade: View {
+    var body: some View {
+        HStack(spacing: 0) {
+            pool.frame(maxWidth: 560)
+            Spacer(minLength: 40)
+            pool.frame(maxWidth: 520)
+        }
+        .frame(height: 60)
+        .padding(.horizontal, -24)
+        .offset(y: -8)
+        .ignoresSafeArea()
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    private var pool: some View {
+        Capsule().fill(.black.opacity(0.58)).blur(radius: 16)
     }
 }
 
@@ -387,6 +515,7 @@ enum SearchFieldFocus {
 
 /// The toolbar's search field: magnifier, plain text field, clear button; Escape clears it.
 private struct ToolbarSearchField: View {
+    let prompt: LocalizedStringKey
     @Binding var text: String
     var isFocused: FocusState<Bool>.Binding
 
@@ -396,7 +525,7 @@ private struct ToolbarSearchField: View {
                 .font(.system(size: 12.5, weight: .semibold))
                 .foregroundStyle(Theme.Ink.tertiary)
                 .accessibilityHidden(true)
-            TextField("Search wallpapers", text: $text)
+            TextField(prompt, text: $text)
                 .textFieldStyle(.plain)
                 .font(.system(size: 13, weight: .medium))
                 .foregroundStyle(Theme.Ink.primary)
@@ -460,7 +589,7 @@ struct DisplaysMenu: View {
                     if let id = display.wallpaperID, let wallpaper = model.library.wallpaper(id: id) {
                         let state = display.pauseReason?.title ?? String(localized: "Playing")
                         Button(wallpaper.title + " — " + state) {
-                            model.router.open(wallpaper.kind == .shader ? .studio(id) : .wallpaper(id))
+                            model.open(wallpaper)
                         }
                         Button("Use System Wallpaper") { model.clearWallpaper(on: .display(display.id)) }
                     } else {
@@ -489,13 +618,33 @@ struct ToastOverlay: View {
                     .font(Theme.TypeScale.bodyMedium)
                     .foregroundStyle(Theme.Ink.primary)
                     .lineLimit(2)
+                if toast.undo != nil {
+                    Button("Undo") { model.undo(toast) }
+                        .buttonStyle(ToastButtonStyle())
+                        .padding(.leading, Theme.Space.xxs)
+                }
             }
-            .padding(.horizontal, Theme.Space.md)
-            .padding(.vertical, Theme.Space.sm - 2)
+            .padding(.leading, Theme.Space.md)
+            .padding(.trailing, toast.undo == nil ? Theme.Space.md : 6)
+            .frame(minHeight: 36)
+            .padding(.vertical, 2)
             .glassEffect(.regular, in: .capsule)
             .transition(.move(edge: .top).combined(with: .opacity))
             .id(toast.id)
         }
+    }
+}
+
+/// A solid capsule, since the toast around it is glass already.
+private struct ToastButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 12, weight: .semibold))
+            .foregroundStyle(Theme.Ink.primary)
+            .padding(.horizontal, Theme.Space.sm)
+            .frame(height: 28)
+            .background(Capsule().fill(configuration.isPressed ? Theme.Surface.strokeHover : Theme.Surface.pressed))
+            .contentShape(Capsule())
     }
 }
 

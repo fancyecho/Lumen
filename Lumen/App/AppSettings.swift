@@ -90,6 +90,8 @@ final class AppSettings {
     var volume: Double { didSet { store(volume, "volume", .playback) } }
     var videoScaling: VideoScaling { didSet { store(videoScaling.rawValue, "videoScaling", .scaling) } }
     var crossfade: Bool { didSet { store(crossfade, "crossfade", nil) } }
+    /// Play a wallpaper over the whole screen for a moment when it is set from the window.
+    var unveilsWallpaper: Bool { didSet { store(unveilsWallpaper, "unveilsWallpaper", nil) } }
 
     var shaderFrameRate: Int { didSet { store(shaderFrameRate, "shaderFrameRate", .shader) } }
     /// Web and scene wallpapers follow the pointer while it rests on the desktop.
@@ -148,6 +150,7 @@ final class AppSettings {
             "volume": 0.6,
             "videoScaling": VideoScaling.fill.rawValue,
             "crossfade": true,
+            "unveilsWallpaper": true,
             "shaderFrameRate": 30,
             "interactiveWallpapers": true,
             "audioReactiveWallpapers": true,
@@ -169,6 +172,7 @@ final class AppSettings {
         volume = defaults.double(forKey: "volume")
         videoScaling = VideoScaling(rawValue: defaults.string(forKey: "videoScaling") ?? "") ?? .fill
         crossfade = defaults.bool(forKey: "crossfade")
+        unveilsWallpaper = defaults.bool(forKey: "unveilsWallpaper")
         shaderFrameRate = defaults.integer(forKey: "shaderFrameRate")
         shaderQuality = ShaderQuality(rawValue: defaults.string(forKey: "shaderQuality") ?? "") ?? .balanced
         interactiveWallpapers = defaults.bool(forKey: "interactiveWallpapers")

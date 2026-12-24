@@ -40,14 +40,15 @@ AppModel (@MainActor, 全局状态)
 | `Lumen/Engine/Renderers` | 视频（AVPlayerLayer + AVPlayerLooper，多屏共享）、着色器（`BudgetedMetalView` 按像素预算渲染） |
 | `Lumen/Engine/Shaders` | 内置和用户 Metal 着色器，运行时编译 |
 | `Lumen/Engine/Policy` | 自动暂停（遮挡、锁屏、屏保、低电量、电池、高温）、桌面鼠标监听 |
+| `Lumen/Engine/Covers` | 场景封面：离屏渲染一张整幅静帧和 5 秒循环短片（`SceneCoverRenderer`） |
 | `Lumen/Engine/LockScreen` | 锁屏视频生成与安装；场景离屏录制、网页快照录制（`RenderedLoopRecorder.swift`） |
 | `Lumen/Engine/Audio` | 系统音频采集（Core Audio process tap）与频谱分析，供音频响应壁纸使用 |
 | `Lumen/Engine/Web` | Web 渲染器、`lumen-web://` 本地协议、注入的桥接脚本 |
 | `Lumen/Engine/Native` | 内置渲染代码的「原生壁纸」：用户自己做的代码海（`CodeSea/`）和 PRO 光丝（`PROStrands/`），从各自的独立 app 移植。`NativeWallpaper` 负责识别项目文件夹、导入资源、给出属性；着色器是 `.msl` 资源，运行时编译 |
 | `Lumen/Engine/Scene` | Wallpaper Engine 场景渲染器（见下节） |
-| `Lumen/Library` | 资源库、导入（视频、WE 项目、网页）、缩略图、HEVC 转码、播放列表 |
+| `Lumen/Library` | 资源库、导入（视频、WE 项目、网页）、缩略图、封面队列（`CoverStore`，只为正在看的壁纸逐个渲染）、裁切焦点（`ArtworkPlacement`）、HEVC 转码、播放列表、创作页草稿（`ShaderDraftStore`） |
 | `Lumen/Library/Steam` | SteamCMD 安装与驱动（伪终端）、创意工坊下载队列；`WorkshopCatalog.swift` 免登录浏览创意工坊：公开浏览页按排序、搜索、标签返回结果，并把这一页的结果（标题、预览、大小、标签、订阅/收藏、星级、总页数）以 JSON 嵌在页面里，一次请求即可；解析不到时退回「页面里的条目链接 + `GetPublishedFileDetails`（无需 key）」。`WorkshopBrowser` 是挂在 `AppModel` 上的浏览状态（按页码加载，每页 30 条，最近 24 页缓存，侧边栏选中项）；`WorkshopPreviews` 负责预览图的磁盘缓存（`~/Library/Caches/app.lumen.Lumen/WorkshopPreviews`，上限 300MB）和首帧解码 |
-| `Lumen/UI` | 各页面：Home、Library、Playlists、Studio、Workshop、Detail、Settings、MenuBar |
+| `Lumen/UI` | 各页面：Home、Library、Playlists、Studio、Workshop、Detail、Settings、MenuBar；`Components/ArtworkFlight`（卡片放大成详情页）、`Components/Showcase`（全屏揭幕与空格预览）、`Root/PageKeys`（键盘） |
 | `Lumen/Resources` | `Localizable.xcstrings`（zh-Hans）、资源目录 |
 | `Tools` | 命令行回归工具（不进 app target），见 `docs/TESTING.md` |
 
@@ -57,6 +58,9 @@ AppModel (@MainActor, 全局状态)
 
 - `library.json`、`playlists.json`
 - `Items/<uuid>/`：导入的文件；WE 项目在 `content/` 下，同盘时用 APFS clone，不额外占空间
+  - `cover-<哈希>.jpg` / `.mov`：场景封面和悬停短片，文件名含包文件指纹和属性值，变了就重新渲染
+  - 删除壁纸 = 整个文件夹改名为「标题 (Lumen)」后移到废纸篓，里面带一份 `lumen-wallpaper.json`；把这个文件夹拖回 Lumen 即可完整恢复
+- `shader-drafts.json`：创作页未保存的修改（没有草稿时不存在）
 - `Thumbnails/`、`Stills/`
 - `SteamCMD/`：SteamCMD 本体、登录缓存、临时下载
 

@@ -77,6 +77,13 @@ struct VideoAsset: Codable, Hashable {
     var optimized: OptimizedVideo?
     /// Set when an optimised copy came out no smaller than the source, so it isn't offered again.
     var optimizationDeclined: Bool?
+
+    /// Whether a picture of `size` shows the whole frame, rather than a crop of another shape.
+    func hasShape(of size: CGSize) -> Bool {
+        guard width > 0, height > 0, size.width > 0, size.height > 0 else { return false }
+        let ratio = (Double(width) / Double(height)) / (size.width / size.height)
+        return abs(ratio - 1) < 0.1
+    }
 }
 
 /// A folder of files (or a web address) that makes up a web or scene wallpaper.
@@ -130,6 +137,13 @@ struct ShaderConfig: Codable, Hashable {
     /// Smooth presets render at a lower internal resolution without visible loss.
     var detail: Double {
         presetKey.flatMap { BuiltinShaders.preset(key: $0)?.detail } ?? 1
+    }
+
+    static let defaultCoverTime = 20.0
+
+    /// Where stills are taken and rendering starts, in shader seconds (already multiplied by speed).
+    var coverTime: Double {
+        presetKey.flatMap { BuiltinShaders.preset(key: $0)?.coverTime } ?? Self.defaultCoverTime
     }
 }
 

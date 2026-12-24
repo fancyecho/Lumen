@@ -246,24 +246,39 @@ enum ShaderSources {
     """#
 
     static let contour = #"""
+    // Height: broad land forms with a little detail. More octaves only made the lines fray.
+    inline float contourLand(float2 p, float t) {
+        float h = fbm(p * 0.62 + float2(t, t * 0.6), 3);
+        return h + 0.10 * gradientNoise(p * 1.55 - float2(t * 0.7, -t));
+    }
+
     fragment float4 lumen_fragment(VertexOut in [[stage_in]], constant Uniforms& u [[buffer(0)]]) {
         float2 p = centered(in.uv, u.resolution) * (2.0 / max(u.scale, 0.05));
-        float t = u.time * 0.04;
-        float h = fbm(p * 0.9 + float2(t, t * 0.6), 5);
-        h += 0.15 * fbm(p * 2.0 - float2(t * 0.7, -t), 3);
+        float h = contourLand(p, u.time * 0.04);
+        // From the neighbouring pixels: working the height out twice more would double the cost.
+        float2 slope = float2(dfdx(h), dfdy(h)) / float2(dfdx(p.x), dfdy(p.y));
 
-        float v = h * 26.0;
-        float line = 1.0 - smoothstep(0.0, fwidth(v) * 1.2, abs(fract(v + 0.5) - 0.5));
+        // Low light from the upper left, as on a relief map.
+        float3 normal = normalize(float3(-slope * 1.5, 1.0));
+        float light = dot(normal, normalize(float3(-0.55, 0.65, 0.75)));
+
+        float tone = saturate((h - 0.30) / 0.36);
+        float3 color = mix(u.color0.rgb, u.color1.rgb, smoothstep(0.05, 0.95, tone));
+        color *= 0.62 + 0.62 * saturate(light);
+
+        // Distance to the nearest line in pixels, so lines keep one width on every slope and screen.
+        float v = h * 44.0;
+        float pixel = max(fwidth(v), 1e-5);
+        float minorLine = 1.0 - smoothstep(0.35, 1.25, abs(fract(v + 0.5) - 0.5) / pixel);
         float vm = v / 5.0;
-        float major = 1.0 - smoothstep(0.0, fwidth(vm) * 1.6, abs(fract(vm + 0.5) - 0.5));
+        float majorLine = 1.0 - smoothstep(0.7, 1.9, abs(fract(vm + 0.5) - 0.5) / (pixel / 5.0));
 
-        float tone = saturate((h - 0.3) / 0.5);
-        float3 color = mix(u.color0.rgb, u.color1.rgb, tone);
-        float3 ink = mix(u.color2.rgb, u.color3.rgb, smoothstep(0.3, 0.8, tone));
-        color = mix(color, ink, saturate(line * 0.4 * u.intensity));
-        color = mix(color, ink, saturate(major * 0.85 * u.intensity));
+        float3 ink = mix(u.color2.rgb, u.color3.rgb, smoothstep(0.35, 0.85, tone));
+        float lit = 0.55 + 0.6 * saturate(light);
+        color = mix(color, ink, saturate(minorLine * 0.24 * lit * u.intensity));
+        color = mix(color, ink, saturate(majorLine * 0.80 * lit * u.intensity));
 
-        color *= vignette(in.screen, 0.4);
+        color *= vignette(in.screen, 0.55);
         return float4(dither(color, in.screen * u.resolution, u.time), 1.0);
     }
     """#
@@ -274,31 +289,56 @@ enum ShaderSources {
         float aspect = u.resolution.x / u.resolution.y;
         float2 p = float2(uv.x * aspect, uv.y);
         float t = u.time * 0.15;
+        float size = max(u.scale, 0.05);
 
+        // Wax: seven drops, and the pool at the bottom they rise from and sink back into.
         float field = 0.0;
+        float2 grad = float2(0.0);
         for (int i = 0; i < 7; i++) {
             float fi = float(i);
-            float2 c = float2(aspect * (0.5 + 0.38 * sin(t * (0.5 + fi * 0.13) + fi * 1.7)),
-                              0.5 + 0.42 * sin(t * (0.37 + fi * 0.11) + fi * 2.9));
-            float r = (0.09 + 0.04 * sin(fi * 3.3 + t)) * max(u.scale, 0.05);
-            float2 d = p - c;
-            field += r * r / (dot(d, d) + 1e-4);
+            float2 c = float2(aspect * (0.5 + 0.40 * sin(t * (0.23 + fi * 0.05) + fi * 1.9)),
+                              0.50 + 0.46 * sin(t * (0.37 + fi * 0.09) + fi * 2.4));
+            float r = (0.115 + 0.045 * sin(fi * 3.3 + t * 0.6)) * size;
+            // Rising drops stretch.
+            float2 d = (p - c) * float2(1.0, 0.86);
+            float k = dot(d, d) + 1e-4;
+            field += r * r / k;
+            grad += -2.0 * r * r * d / (k * k);
         }
+        float swell = 0.055 + 0.018 * sin(p.x * 2.6 + t * 0.9) + 0.012 * sin(p.x * 5.1 - t * 1.3);
+        float depth = max(p.y + 0.02, 0.012);
+        float pool = swell * swell * size / (depth * depth);
+        field += pool;
+        grad.y += -2.0 * pool / depth;
 
-        float3 background = mix(u.color0.rgb * 0.6, u.color0.rgb * 1.6 + 0.02, uv.y);
-        float fw = max(fwidth(field), 1e-4);
-        float body = smoothstep(1.0 - fw, 1.0 + fw, field);
+        // The lamp's bulb sits below the bottom edge: everything is lit from there and cools rising.
+        float heat = exp(-1.55 * uv.y);
+        float2 bulb = float2((uv.x - 0.5) * aspect * 0.75, uv.y + 0.12);
+        float halo = exp(-2.6 * dot(bulb, bulb));
+        float3 liquid = u.color0.rgb * (0.75 + 0.55 * heat);
+        liquid += u.color1.rgb * halo * 0.20 * u.intensity;
 
-        float3 blob = mix(u.color1.rgb, u.color3.rgb, saturate((field - 1.0) * 0.3));
-        blob = mix(blob, u.color2.rgb, smoothstep(0.2, 0.95, uv.y) * 0.55);
+        float edge = max(fwidth(field), 1e-4);
+        float body = smoothstep(1.0 - edge, 1.0 + edge, field);
+        // How thick the wax is here: nothing at its edge, full towards the middle of a drop.
+        float thick = saturate(1.0 - 1.0 / max(field, 1e-3));
+        // The surface of that thickness: round, and level in the middle of a drop.
+        float2 surface = -grad / (field * field);
+        float3 normal = normalize(float3(surface * 0.062 / (1.0 + 0.045 * length(surface)), 0.62));
 
-        float glow = saturate(field * 0.55) * (1.0 - body);
-        float3 color = background + blob * glow * 0.4 * u.intensity;
-        color = mix(color, blob, body);
-        float rim = body * (1.0 - smoothstep(1.0, 1.7, field));
-        color += rim * 0.22 * u.color3.rgb * u.intensity;
+        // Wrapped light: wax glows a little on the side turned away, too.
+        float under = 0.5 + 0.5 * dot(normal, normalize(float3(0.0, -0.92, 0.18)));
+        float warmth = saturate(under * (0.55 + 0.75 * heat));
+        float3 wax = mix(u.color1.rgb * 0.58, u.color1.rgb, smoothstep(0.10, 0.45, warmth));
+        wax = mix(wax, u.color3.rgb, smoothstep(0.34, 0.74, warmth));
+        wax = mix(wax, u.color2.rgb, smoothstep(0.66, 1.05, warmth));
+        wax *= 0.88 + 0.22 * thick;
 
-        color *= vignette(in.screen, 0.35);
+        float glow = saturate(field * 0.62) * (1.0 - body);
+        float3 color = liquid + mix(u.color1.rgb, u.color3.rgb, heat) * glow * glow * (0.28 + 0.4 * heat) * u.intensity;
+        color = mix(color, wax, body);
+
+        color *= vignette(in.screen, 0.45);
         return float4(dither(color, in.screen * u.resolution, u.time), 1.0);
     }
     """#

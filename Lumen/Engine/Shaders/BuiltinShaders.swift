@@ -10,6 +10,9 @@ struct ShaderPreset: Identifiable {
     let params: ShaderParams
     /// Multiplier on the render pixel budget: smooth fields need few pixels, line art needs more.
     let detail: Double
+    /// The moment, in shader seconds, that makes the best picture. Covers show it and live rendering
+    /// starts from it, so a card turning live doesn't jump.
+    var coverTime = ShaderConfig.defaultCoverTime
 
     var wallpaper: Wallpaper {
         Wallpaper(
@@ -36,7 +39,7 @@ enum BuiltinShaders {
             key: "aurora", id: presetID(2), title: "Aurora",
             tagline: String(localized: "Northern lights over a quiet ridge"), category: "Nature",
             source: ShaderSources.aurora,
-            params: ShaderParams(colors: palette(0x060B1A, 0x2BF5A0, 0x1FB5FF, 0xB04BFF)), detail: 1.0
+            params: ShaderParams(colors: palette(0x060B1A, 0x2BF5A0, 0x1FB5FF, 0xB04BFF)), detail: 1.0, coverTime: 110
         ),
         ShaderPreset(
             key: "nebula", id: presetID(3), title: "Nebula",
@@ -54,13 +57,13 @@ enum BuiltinShaders {
             key: "contour", id: presetID(5), title: "Contour",
             tagline: String(localized: "A living topographic map"), category: "Minimal",
             source: ShaderSources.contour,
-            params: ShaderParams(colors: palette(0x07090F, 0x14213D, 0x4CC9F0, 0xF72585)), detail: 1.8
+            params: ShaderParams(colors: palette(0x07090F, 0x14213D, 0x4CC9F0, 0xF72585)), detail: 1.8, coverTime: 40
         ),
         ShaderPreset(
             key: "lava", id: presetID(6), title: "Lava",
             tagline: String(localized: "Warm wax rising and falling"), category: "Abstract",
             source: ShaderSources.lava,
-            params: ShaderParams(colors: palette(0x12001F, 0xFF4E50, 0xF9D423, 0xFC913A)), detail: 1.0
+            params: ShaderParams(colors: palette(0x12001F, 0xFF4E50, 0xF9D423, 0xFC913A)), detail: 1.0, coverTime: 104
         ),
     ]
 

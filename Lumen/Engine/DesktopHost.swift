@@ -109,10 +109,10 @@ final class DesktopHost {
         }
     }
 
-    func setActive(_ active: Bool) {
+    func setActive(_ active: Bool, eased: Bool = false) {
         isActive = active
-        renderer?.setActive(active)
-        if let displayed, displayed !== renderer { displayed.setActive(active) }
+        renderer?.setActive(active, eased: eased)
+        if let displayed, displayed !== renderer { displayed.setActive(active, eased: eased) }
     }
 
     func dismiss(animated: Bool) {

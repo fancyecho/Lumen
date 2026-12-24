@@ -12,18 +12,10 @@ struct PlaylistsView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 PageHeader(
-                    eyebrow: "Playlists",
-                    title: "Rotations",
+                    eyebrow: "Rotation",
+                    title: "Playlists",
                     subtitle: String(localized: "Cycle through wallpapers on a schedule, across every display.")
-                ) {
-                    if !store.playlists.isEmpty {
-                        Button(action: createPlaylist) {
-                            Label("New Playlist", systemImage: "plus")
-                        }
-                        .buttonStyle(.lumenPrimary)
-                        .controlSize(.large)
-                    }
-                }
+                )
 
                 if let active = store.active {
                     RotationStage(playlist: active)
@@ -33,7 +25,7 @@ struct PlaylistsView: View {
                 if store.playlists.isEmpty {
                     EmptyStatePanel(
                         symbol: "arrow.triangle.2.circlepath",
-                        title: String(localized: "No rotations yet"),
+                        title: String(localized: "No playlists yet"),
                         message: String(localized: "Pick a few wallpapers and an interval. Lumen swaps them on every display and keeps pausing when nobody can see the desktop.")
                     ) {
                         Button(action: createPlaylist) {
@@ -65,6 +57,7 @@ struct PlaylistsView: View {
             .frame(maxWidth: Theme.Layout.galleryMaxWidth, alignment: .leading)
             .frame(maxWidth: .infinity)
         }
+        .tracksScroll()
     }
 
     private func createPlaylist() {
@@ -167,7 +160,7 @@ struct PlaylistCard: View {
 
     var body: some View {
         let wallpapers = playlist.wallpaperIDs.compactMap { model.library.wallpaper(id: $0) }
-        VStack(alignment: .leading, spacing: Theme.Space.sm - 2) {
+        VStack(alignment: .leading, spacing: Theme.Space.snug) {
             PlaylistDeck(wallpapers: wallpapers, isHovering: hovering) {
                 ZStack {
                     if hovering {
@@ -176,12 +169,12 @@ struct PlaylistCard: View {
                     }
                     if isActive {
                         ArtBadge(text: String(localized: "Rotating now"), dotColor: Theme.playing)
-                            .padding(Theme.Space.sm - 2)
+                            .padding(Theme.Space.snug)
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                     }
                     if hovering {
                         playButton(isEmpty: wallpapers.isEmpty)
-                            .padding(Theme.Space.sm - 2)
+                            .padding(Theme.Space.snug)
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
                             .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.9, anchor: .bottomTrailing)))
                     }
@@ -247,7 +240,7 @@ struct NewPlaylistCard: View {
 
     var body: some View {
         Button(action: action) {
-            VStack(alignment: .leading, spacing: Theme.Space.sm - 2) {
+            VStack(alignment: .leading, spacing: Theme.Space.snug) {
                 ZStack {
                     RoundedRectangle(cornerRadius: Theme.Radius.lg, style: .continuous)
                         .fill(hovering ? Theme.Surface.base : Color.clear)
@@ -284,6 +277,7 @@ private struct RotationStage: View {
     @Environment(AppModel.self) private var model
     let playlist: Playlist
     @State private var hovering = false
+    @State private var probe = ArtworkProbe()
 
     var body: some View {
         let current = model.playlists.currentID.flatMap { model.library.wallpaper(id: $0) }
@@ -336,11 +330,12 @@ private struct RotationStage: View {
             }
         }
         .artworkFrame(radius: Theme.Radius.xxl, isHovering: hovering, lifts: false)
+        .artworkOrigin(probe)
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
         .onTapGesture {
             guard let current else { return }
-            model.router.open(current.kind == .shader ? .studio(current.id) : .wallpaper(current.id))
+            model.open(current, from: probe, radius: Theme.Radius.xxl)
         }
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isButton)
@@ -530,6 +525,7 @@ struct PlaylistEditorView: View {
             .frame(maxWidth: Theme.Layout.galleryMaxWidth, alignment: .leading)
             .frame(maxWidth: .infinity)
         }
+        .tracksScroll()
     }
 
     // MARK: Header
@@ -540,7 +536,7 @@ struct PlaylistEditorView: View {
             PlaylistDeck(wallpapers: wallpapers, radius: Theme.Radius.xl)
                 .frame(width: 300)
             VStack(alignment: .leading, spacing: Theme.Space.lg) {
-                VStack(alignment: .leading, spacing: Theme.Space.xs + 2) {
+                VStack(alignment: .leading, spacing: Theme.Space.snug) {
                     Eyebrow(text: isActive ? "Now Rotating" : "Playlist")
                     TextField("Name", text: binding(\.name))
                         .textFieldStyle(.plain)
@@ -625,7 +621,7 @@ struct PlaylistEditorView: View {
     private func queue(_ wallpapers: [Wallpaper], isActive: Bool) -> some View {
         VStack(alignment: .leading, spacing: Theme.Space.md) {
             SectionTitle(
-                "In This Rotation",
+                "In This Playlist",
                 subtitle: wallpapers.isEmpty ? nil : String(localized: "Drag to reorder. With Shuffle on, the order is mixed each time the rotation starts.")
             )
             if wallpapers.isEmpty {

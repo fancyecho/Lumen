@@ -40,12 +40,13 @@ final class LoopVideoWriter {
         ]
     }
 
-    init(url: URL, width: Int, height: Int, frameRate: Int) throws {
+    /// `bitRate` defaults to what a full-screen Lock Screen movie needs.
+    init(url: URL, width: Int, height: Int, frameRate: Int, bitRate: Int? = nil) throws {
         self.width = width
         self.height = height
         try? FileManager.default.removeItem(at: url)
         writer = try AVAssetWriter(outputURL: url, fileType: .mov)
-        let bitRate = max(6_000_000, Int(Double(width * height * frameRate) * 0.09))
+        let bitRate = bitRate ?? max(6_000_000, Int(Double(width * height * frameRate) * 0.09))
         input = AVAssetWriterInput(mediaType: .video, outputSettings: Self.outputSettings(
             width: width, height: height, frameRate: frameRate, bitRate: bitRate
         ))
@@ -151,8 +152,9 @@ enum SceneLoopRecorder {
         let utility = try SceneUtilityPipelines.shared(device: device)
         let fade = try fadePipeline(device: device)
 
-        let target = try makeTexture(device, width, height, usage: [.renderTarget, .shaderRead], shared: true)
-        let firstFrame = try makeTexture(device, width, height, usage: [.renderTarget, .shaderRead], shared: false)
+        guard let target = makeTexture(device, width, height, usage: [.renderTarget, .shaderRead], shared: true),
+              let firstFrame = makeTexture(device, width, height, usage: [.renderTarget, .shaderRead], shared: false)
+        else { throw LockScreenVideoBuilder.Failure.writerFailed("no texture") }
 
         // Place the scene as the desktop does (framing and scaling).
         let bounds = CGRect(x: 0, y: 0, width: width, height: height)
@@ -250,12 +252,12 @@ enum SceneLoopRecorder {
         return try device.makeRenderPipelineState(descriptor: descriptor)
     }
 
-    private static func makeTexture(_ device: MTLDevice, _ width: Int, _ height: Int, usage: MTLTextureUsage, shared: Bool) throws -> MTLTexture {
-        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: width, height: height, mipmapped: false)
+    static func makeTexture(_ device: MTLDevice, _ width: Int, _ height: Int, format: MTLPixelFormat = .bgra8Unorm,
+                            usage: MTLTextureUsage, shared: Bool) -> MTLTexture? {
+        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format, width: width, height: height, mipmapped: false)
         descriptor.usage = usage
         descriptor.storageMode = shared ? .shared : .private
-        guard let texture = device.makeTexture(descriptor: descriptor) else { throw LockScreenVideoBuilder.Failure.writerFailed("no texture") }
-        return texture
+        return device.makeTexture(descriptor: descriptor)
     }
 }
 

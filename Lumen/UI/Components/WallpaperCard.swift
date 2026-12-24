@@ -4,12 +4,15 @@ import SwiftUI
 struct WallpaperCard: View {
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.isPageCovered) private var isPageCovered
+    @Environment(\.gridSelection) private var selection
     let wallpaper: Wallpaper
     var showsCaption = true
 
     @State private var hovering = false
     @State private var previewing = false
     @State private var hoverTask: Task<Void, Never>?
+    @State private var probe = ArtworkProbe()
 
     private var isOnDesktop: Bool { !model.engine.displays(showing: wallpaper.id).isEmpty }
     private var isOnEveryDisplay: Bool {
@@ -18,17 +21,19 @@ struct WallpaperCard: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Theme.Space.sm - 1) {
+        VStack(alignment: .leading, spacing: Theme.Space.snug) {
             artwork
             if showsCaption { caption }
         }
         .contentShape(Rectangle())
         .onTapGesture(perform: open)
         .onHover(perform: setHovering)
-        .onDisappear {
-            hoverTask?.cancel()
-            previewing = false
-        }
+        .onDisappear(perform: endHover)
+        .onAppear { selection?.register(probe, for: wallpaper.id) }
+        // The picture under the arrow keys comes alive like the one under the pointer.
+        .onChange(of: isSelected) { _, selected in selected ? schedulePreview() : endHover() }
+        // Clicking a card opens a page over it, and the pointer never "leaves".
+        .onChange(of: isPageCovered) { _, covered in if covered { endHover() } }
         .contextMenu { WallpaperMenuItems(wallpaper: wallpaper) }
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isButton)
@@ -51,21 +56,22 @@ struct WallpaperCard: View {
             .allowsHitTesting(false)
         }
         .aspectRatio(16.0 / 9.0, contentMode: .fit)
-        .overlay(alignment: .topLeading) { badges.padding(Theme.Space.sm - 2) }
+        .overlay(alignment: .topLeading) { badges.padding(Theme.Space.snug) }
         .overlay(alignment: .topTrailing) {
             if isOnDesktop {
                 ArtBadge(text: String(localized: "On desktop"), dotColor: Theme.playing)
-                    .padding(Theme.Space.sm - 2)
+                    .padding(Theme.Space.snug)
             }
         }
         .overlay(alignment: .bottomTrailing) {
             if hovering {
                 quickActions
-                    .padding(Theme.Space.sm - 2)
+                    .padding(Theme.Space.snug)
                     .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.92, anchor: .bottomTrailing)))
             }
         }
-        .artworkFrame(isHovering: hovering, highlight: isOnDesktop ? Theme.playing.opacity(0.5) : nil)
+        .artworkFrame(isHovering: hovering || isSelected, highlight: isSelected ? Theme.accentInk : (isOnDesktop ? Theme.playing.opacity(0.5) : nil))
+        .artworkOrigin(probe)
         .animation(reduceMotion ? nil : Theme.Motion.snappy, value: hovering)
         .animation(reduceMotion ? nil : Theme.Motion.smooth, value: previewing)
     }
@@ -98,7 +104,7 @@ struct WallpaperCard: View {
                 ChromeLabel { Label("In Use", systemImage: "checkmark") }
             } else {
                 Button {
-                    model.setWallpaper(wallpaper, on: .allDisplays)
+                    model.setWallpaper(wallpaper, on: .allDisplays, from: probe)
                 } label: {
                     Label("Set as Wallpaper", systemImage: "play.fill")
                 }
@@ -129,27 +135,37 @@ struct WallpaperCard: View {
         }
     }
 
-    private func open() {
-        switch wallpaper.kind {
-        case .shader: model.router.open(.studio(wallpaper.id))
-        default: model.router.open(.wallpaper(wallpaper.id))
-        }
+    private func open() { model.open(wallpaper, from: probe) }
+
+    private func endHover() {
+        hoverTask?.cancel()
+        hovering = false
+        previewing = false
     }
 
     private func setHovering(_ isHovering: Bool) {
         hovering = isHovering
-        hoverTask?.cancel()
         if isHovering {
-            // A short delay avoids spinning up decoders while the pointer sweeps across the grid.
-            hoverTask = Task { @MainActor in
-                try? await Task.sleep(for: .milliseconds(350))
-                guard !Task.isCancelled else { return }
-                previewing = true
-            }
+            model.showcase.hovered = .init(wallpaper: wallpaper, probe: probe)
+            schedulePreview()
         } else {
+            if model.showcase.hovered?.probe === probe { model.showcase.hovered = nil }
+            hoverTask?.cancel()
             previewing = false
         }
     }
+
+    private func schedulePreview() {
+        hoverTask?.cancel()
+        // A short delay avoids spinning up decoders while the pointer sweeps across the grid.
+        hoverTask = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(350))
+            guard !Task.isCancelled else { return }
+            previewing = true
+        }
+    }
+
+    private var isSelected: Bool { selection?.id == wallpaper.id }
 }
 
 /// Shared context-menu / overflow-menu items for a wallpaper.
@@ -215,15 +231,5 @@ struct SetWallpaperButton: View {
                 .help("Choose display")
             }
         }
-    }
-}
-
-extension AppModel {
-    /// Puts a random other wallpaper on one display (or everywhere, when there's only one display).
-    func surpriseMe(on display: WallpaperEngine.Display?) {
-        let pool = library.all.filter { $0.id != display?.wallpaperID }
-        guard let pick = pool.randomElement() else { return }
-        let target: DisplayTarget = engine.displays.count > 1 ? (display.map { .display($0.id) } ?? .allDisplays) : .allDisplays
-        setWallpaper(pick, on: target)
     }
 }

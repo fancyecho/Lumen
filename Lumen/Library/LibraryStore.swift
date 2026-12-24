@@ -87,6 +87,34 @@ final class LibraryStore {
         return AppPaths.folder(for: wallpaper.id).appending(path: "thumb.jpg")
     }
 
+    /// Where a scene's rendered cover belongs (it may not exist yet; see `CoverStore`). The name
+    /// carries the scene's files and property values, so changing either asks for a new cover.
+    func coverURL(for wallpaper: Wallpaper) -> URL? {
+        guard wallpaper.kind == .scene, let package = wallpaper.package else { return nil }
+        let look = "1|" + contentStamp(for: wallpaper) + "|" + StableHash.hex(of: package.resolvedValues)
+        return AppPaths.folder(for: wallpaper.id).appending(path: "cover-\(StableHash.hex(Data(look.utf8))).jpg")
+    }
+
+    nonisolated static func coverFiles(in folder: URL) -> [URL] {
+        let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+        return files.filter { $0.lastPathComponent.hasPrefix("cover-") }
+    }
+
+    /// The cover to show now: the current one, or the previous one while a new one is rendered.
+    func shownCoverURL(for wallpaper: Wallpaper) -> URL? {
+        guard let current = coverURL(for: wallpaper) else { return nil }
+        if FileManager.default.fileExists(atPath: current.path) { return current }
+        return Self.coverFiles(in: current.deletingLastPathComponent()).first { $0.pathExtension == "jpg" }
+    }
+
+    /// A few silent seconds that start on the cover, for previews that shouldn't load the scene.
+    func coverClipURL(for wallpaper: Wallpaper) -> URL? {
+        guard let clip = shownCoverURL(for: wallpaper)?.deletingPathExtension().appendingPathExtension("mov"),
+              FileManager.default.fileExists(atPath: clip.path)
+        else { return nil }
+        return clip
+    }
+
     /// The folder holding a web or scene project's files.
     func packageFolder(for wallpaper: Wallpaper) -> URL? {
         guard let package = wallpaper.package, package.remoteURL == nil else { return nil }
@@ -172,10 +200,7 @@ final class LibraryStore {
     private func save() {
         revision += 1
         do {
-            let encoder = JSONEncoder()
-            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-            encoder.dateEncodingStrategy = .iso8601
-            let data = try encoder.encode(items)
+            let data = try Self.encoder.encode(items)
             try data.write(to: AppPaths.libraryFile, options: .atomic)
         } catch {
             Log.library.error("Saving library failed: \(error.localizedDescription, privacy: .public)")
@@ -243,12 +268,85 @@ final class LibraryStore {
         }
     }
 
-    func delete(_ id: UUID) {
-        guard let index = items.firstIndex(where: { $0.id == id }) else { return }
+    /// A deleted wallpaper and where its files went.
+    struct Deleted {
+        let wallpaper: Wallpaper
+        let trashed: URL
+        fileprivate let index: Int
+    }
+
+    /// The wallpaper's own entry, saved with its files when it goes to the Trash, so the folder
+    /// can be dropped back into Lumen later with its name, options and position intact.
+    nonisolated static let recordName = "lumen-wallpaper.json"
+
+    /// Moves a wallpaper to the Trash. Throws, and keeps it, when it can't be moved there:
+    /// deleting for good is never the fallback.
+    func delete(_ id: UUID) throws -> Deleted {
+        guard let index = items.firstIndex(where: { $0.id == id }) else { throw CocoaError(.fileNoSuchFile) }
+        let wallpaper = items[index]
+        let files = FileManager.default
+        let folder = AppPaths.folder(for: id)
+        // Shaders have no folder until now; theirs holds just the entry.
+        try files.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Self.encoder.encode(wallpaper).write(to: folder.appending(path: Self.recordName), options: .atomic)
+        // A folder named after a UUID means nothing in the Trash.
+        let named = AppPaths.items.appending(path: Self.trashName(for: wallpaper), directoryHint: .isDirectory)
+        try files.moveItem(at: folder, to: named)
+        var trashed: NSURL?
+        do {
+            try files.trashItem(at: named, resultingItemURL: &trashed)
+        } catch {
+            try? files.moveItem(at: named, to: folder)
+            throw error
+        }
         items.remove(at: index)
-        try? FileManager.default.removeItem(at: AppPaths.folder(for: id))
+        save()
+        return Deleted(wallpaper: wallpaper, trashed: trashed as URL? ?? named, index: index)
+    }
+
+    /// Puts a wallpaper that was just deleted back where it was.
+    func restore(_ deleted: Deleted) throws {
+        guard wallpaper(id: deleted.wallpaper.id) == nil else { return }
+        let folder = AppPaths.folder(for: deleted.wallpaper.id)
+        try FileManager.default.moveItem(at: deleted.trashed, to: folder)
+        try? FileManager.default.removeItem(at: folder.appending(path: Self.recordName))
+        items.insert(deleted.wallpaper, at: min(deleted.index, items.count))
         save()
     }
+
+    /// The entry in a folder that came out of the Trash.
+    nonisolated static func record(in folder: URL) -> Wallpaper? {
+        guard let data = try? Data(contentsOf: folder.appending(path: recordName)) else { return nil }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return try? decoder.decode(Wallpaper.self, from: data)
+    }
+
+    private func importDeleted(_ record: Wallpaper, from folder: URL) async throws -> Wallpaper {
+        if let existing = wallpaper(id: record.id) { throw PackageImporter.ImportError.alreadyInLibrary(existing.title) }
+        let destination = AppPaths.folder(for: record.id)
+        try await Task.detached(priority: .userInitiated) {
+            try FileManager.default.copyItem(at: folder, to: destination)
+            try? FileManager.default.removeItem(at: destination.appending(path: Self.recordName))
+        }.value
+        return record
+    }
+
+    /// The title as a file name, unique in the items folder.
+    private static func trashName(for wallpaper: Wallpaper) -> String {
+        let cleaned = wallpaper.title.map { "/:\n\r\0".contains($0) ? "-" : String($0) }.joined()
+            .trimmingCharacters(in: CharacterSet(charactersIn: ". ").union(.whitespacesAndNewlines))
+        let name = "\(cleaned.isEmpty ? "Wallpaper" : String(cleaned.prefix(80))) (Lumen)"
+        let isTaken = FileManager.default.fileExists(atPath: AppPaths.items.appending(path: name).path)
+        return isTaken ? "\(name) \(wallpaper.id.uuidString.prefix(8))" : name
+    }
+
+    private static let encoder: JSONEncoder = {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        encoder.dateEncodingStrategy = .iso8601
+        return encoder
+    }()
 
     @discardableResult
     func saveShader(title: String, config: ShaderConfig, category: String) -> Wallpaper {
@@ -287,6 +385,8 @@ final class LibraryStore {
                         throw PackageImporter.ImportError.alreadyInLibrary(existing.title)
                     }
                     wallpaper = try await PackageImporter.importNative(folder, native: native, id: job.id)
+                case .deleted(let folder, let record):
+                    wallpaper = try await importDeleted(record, from: folder)
                 case .unsupported:
                     throw PackageImporter.ImportError.notAWallpaper
                 }
@@ -328,10 +428,12 @@ final class LibraryStore {
         wallpaper.package = package
         wallpaper.category = PackageImporter.category(for: project.tags)
         wallpaper.author = source == "folder" ? "You" : "Steam Workshop"
-        if let preview = project.previewURL, wallpaper.kind == .video, PackageImporter.longestSide(of: preview) >= 960 {
+        if let preview = project.previewURL, let video = wallpaper.video,
+           case let size = PackageImporter.pixelSize(of: preview), max(size.width, size.height) >= 960,
+           video.hasShape(of: size) {
             // Wallpaper Engine previews are hand-picked frames; prefer them to an arbitrary one, but
-            // only when they're sharp. Most are 160–512 px and would blur every card, so the frame
-            // already taken from the video stays.
+            // only when they're sharp and show the whole picture. Most are small squares that would
+            // blur or behead every card, so the frame already taken from the video stays.
             PackageImporter.writeThumbnail(from: preview, to: AppPaths.folder(for: id).appending(path: "thumb.jpg"))
         }
         return wallpaper

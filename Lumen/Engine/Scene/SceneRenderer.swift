@@ -94,8 +94,11 @@ final class SceneRenderer: NSObject, WallpaperRenderer, PointerAwareRenderer, Pr
     private var isTornDown = false
     /// The Metal layer has presented a frame. It keeps showing that frame after the scene is released.
     private var hasPresentedFrame = false
+    /// Loaded and drawing, but the first frame hasn't reached the screen; `whenReady` waits for it.
+    private var awaitsFirstFrame = false
     private var readyHandlers: [@MainActor () -> Void] = []
     private var clock: Double = 0
+    private var ease = MotionEase()
     private var lastFrame: CFTimeInterval?
     private var pointer = SIMD2<Float>(0.5, 0.5)
     private var pointerTarget: SIMD2<Float>?
@@ -199,7 +202,8 @@ final class SceneRenderer: NSObject, WallpaperRenderer, PointerAwareRenderer, Pr
     }
 
     private func applyPlaybackState() {
-        let playing = isEffectivelyActive
+        // Drawing on for a moment after a pause, while motion glides to a stop.
+        let playing = isEffectivelyActive || isCoasting
         if !playing {
             lastFrame = nil
             cursorInput = SceneCursorInput(reset: true)
@@ -208,6 +212,8 @@ final class SceneRenderer: NSObject, WallpaperRenderer, PointerAwareRenderer, Pr
         instance?.setPlaying(playing)
         updateAudioCapture()
     }
+
+    private var isCoasting: Bool { ease.isCoasting && isWindowVisible && !isTornDown && instance != nil }
 
     // MARK: Loading
 
@@ -251,7 +257,10 @@ final class SceneRenderer: NSObject, WallpaperRenderer, PointerAwareRenderer, Pr
                 instance.sounds?.configure(muted: self.settings.muted, volume: Float(self.settings.volume))
                 self.applyPlaybackState()
                 self.onPointerNeedChange?()
+                let waits = !self.isReady && self.isWindowVisible
+                if waits { self.awaitFirstFrame() }
                 if !self.isEffectivelyActive, !self.isReady || self.isWindowVisible { self.metalView.draw() }
+                if waits { return }
             case .failure(let error):
                 Log.engine.error("Scene failed to load: \(error.localizedDescription, privacy: .public)")
                 if (error as? SceneLoadError)?.canRetryAtLowerResolution == true,
@@ -389,6 +398,17 @@ final class SceneRenderer: NSObject, WallpaperRenderer, PointerAwareRenderer, Pr
         noticeLabel = label
     }
 
+    /// A heavy scene's first frame can take a few hundred milliseconds. Reporting ready before it
+    /// showed the black Metal layer in the middle of a cross-fade.
+    private func awaitFirstFrame() {
+        awaitsFirstFrame = true
+        // No drawable, or a window hidden meanwhile: never leave a display waiting.
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(1.5))
+            self?.markReady()
+        }
+    }
+
     private func markReady() {
         guard !isReady, !isTornDown else { return }
         isReady = true
@@ -399,16 +419,19 @@ final class SceneRenderer: NSObject, WallpaperRenderer, PointerAwareRenderer, Pr
 
     // MARK: WallpaperRenderer
 
-    func setActive(_ active: Bool) {
+    func setActive(_ active: Bool) { setActive(active, eased: false) }
+
+    func setActive(_ active: Bool, eased: Bool) {
         guard !isTornDown, active != isActive else { return }
         isActive = active
+        ease.set(running: active, eased: eased && instance != nil)
         resetSampling()
         if active, isWindowVisible, pendingPressureReload, !isCriticalMemoryPressure {
             pendingPressureReload = false
             load()
         }
         cursorInput = SceneCursorInput(reset: true)
-        lastFrame = nil
+        if metalView.isPaused { lastFrame = nil }
         applyPlaybackState()
     }
 
@@ -586,9 +609,13 @@ final class SceneRenderer: NSObject, WallpaperRenderer, PointerAwareRenderer, Pr
         // A hidden window gets no drawables; asking would stall the main thread for a second.
         if let window = view.window, !window.occlusionState.contains(.visible), isReady { return }
         let now = CACurrentMediaTime()
-        let delta = lastFrame.map { min(now - $0, 0.1) } ?? 0
-        if isEffectivelyActive { clock += delta }
+        let elapsed = lastFrame.map { min(now - $0, 0.1) } ?? 0
+        let isMoving = isEffectivelyActive || isCoasting
+        let delta = isMoving ? ease.advance(by: elapsed) : 0
+        clock += delta
         lastFrame = now
+        // The last coasting frame: from here on it really is paused.
+        if isMoving, !isEffectivelyActive, !isCoasting { applyPlaybackState() }
         advancePointer(delta: Float(delta), document: instance.document)
 
         guard let drawable = view.currentDrawable,
@@ -601,7 +628,7 @@ final class SceneRenderer: NSObject, WallpaperRenderer, PointerAwareRenderer, Pr
         let pointerCanvas: SIMD2<Float>? = pointerTarget.map { SIMD2($0.x * instance.canvas.x, (1 - $0.y) * instance.canvas.y) }
         var frame = SceneInstance.Frame(
             time: Float(clock),
-            delta: isEffectivelyActive ? Float(delta) : 0,
+            delta: Float(delta),
             pointerCanvas: pointerCanvas,
             daytime: daytime,
             pointer: pointer,
@@ -629,6 +656,12 @@ final class SceneRenderer: NSObject, WallpaperRenderer, PointerAwareRenderer, Pr
             encoder.setFragmentSamplerState(instance.textures.samplers.state(nearest: false, clamp: true), index: 0)
             encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
             encoder.endEncoding()
+        }
+        if awaitsFirstFrame {
+            awaitsFirstFrame = false
+            drawable.addPresentedHandler { [weak self] _ in
+                Task { @MainActor in self?.markReady() }
+            }
         }
         buffer.present(drawable)
         hasPresentedFrame = true
